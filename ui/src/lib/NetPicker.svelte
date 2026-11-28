@@ -1,6 +1,6 @@
-<!-- Debug: choose the nets to watch and drive, the first time a project is
-     debugged (no nets in its debug.toml), and from Project > Choose Debug
-     Nets…, with the file's choice ticked. The nets are Logix Engine's
+<!-- Debug: choose the nets to watch and drive, at every Debug, with the
+     file's choice ticked (the user's request, 2026-11-28, so changing the
+     nets is in plain sight; Enter in the filter box debugs as they are). The nets are Logix Engine's
      list_nets; the choice is saved in debug.toml (debug_file.rs), which
      keeps whatever else the file says. A design may have hundreds of nets
      (the user's request, 2026-11-28, with Alhambra II's test-area example):
@@ -62,8 +62,11 @@
 
   /** The filter box's text: every word must be in the net's path. */
   let filter = $state("");
-  /** List only the nets that are watched or driven. */
-  let chosenOnly = $state(false);
+  /** List only the nets that are watched or driven: on when the picker
+   *  opens with nets already chosen, so the current choice is in sight
+   *  (the user's request, 2026-11-28). */
+  // svelte-ignore state_referenced_locally
+  let chosenOnly = $state(config.watch.length + config.drive.length > 0);
 
   function isChosen(n: DebugNet): boolean {
     return (n.can_watch && watch.has(n.path)) || (n.can_drive && drive.has(n.path));
@@ -97,6 +100,13 @@
   }
 
   function onKey(e: KeyboardEvent) {
+    // Enter in the filter box debugs with the choice as it is, so a repeat
+    // Debug is one key (elsewhere Enter keeps its usual meaning).
+    if (e.key === "Enter" && e.target === filterBox) {
+      e.preventDefault();
+      if (chosen && clock) choose();
+      return;
+    }
     if (e.key === "Escape") {
       e.preventDefault();
       // Escape clears the filter first, then closes.
@@ -106,7 +116,9 @@
   }
 
   /** The filter box takes the focus when the picker opens. */
+  let filterBox: HTMLInputElement | null = null;
   function focusOnOpen(el: HTMLInputElement) {
+    filterBox = el;
     el.focus();
   }
 </script>
@@ -132,8 +144,8 @@
     <div class="body">
       <p class="muted">
         Watch shows a net's value in the Debugger window; Drive lets you set
-        it from there. Debug saves your choice in the project's debug.toml;
-        to change it later, choose Project &gt; Choose Debug Nets….
+        it from there. Debug saves your choice in the project's debug.toml
+        and shows it here each time, to keep or change.
       </p>
       {#if nets.length === 0}
         <p>The design has no named nets to debug.</p>
@@ -191,7 +203,7 @@
         </table>
         {#if shown.length === 0}
           <p class="muted none">
-            {chosenOnly && !filter ? "No nets chosen yet." : "No nets match."}
+            {chosenOnly ? (filter ? "No chosen nets match." : "No nets chosen yet.") : "No nets match."}
           </p>
         {/if}
       {/if}
