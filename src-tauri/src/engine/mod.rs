@@ -118,13 +118,12 @@ impl Layout {
 }
 
 /// What this run uses, for System Info and About: the engine, the examples
-/// and the remote config that named them.
+/// and the remote config that named them (if one was read).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InUse {
     pub engine: EngineInUse,
-    /// The examples' release (`yyyy-mm-dd`).
-    pub examples: String,
-    pub config: ConfigInfo,
+    pub examples: ExamplesInUse,
+    pub config: Option<ConfigInfo>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,6 +131,14 @@ pub enum EngineInUse {
     /// The release the remote config names (`yyyy-mm-dd`).
     Release(String),
     /// A locally built engine (`LOGIX_DEV_ENGINE_BINARY`).
+    Local(PathBuf),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExamplesInUse {
+    /// The release the remote config names (`yyyy-mm-dd`).
+    Release(String),
+    /// A local examples folder (`LOGIX_IDE_DEV_EXAMPLES_FOLDER`).
     Local(PathBuf),
 }
 
@@ -162,6 +169,11 @@ fn set_in_use(value: InUse) {
 /// --engine-repo-dir` sets it).
 pub const DEV_ENGINE_VARIABLE: &str = "LOGIX_DEV_ENGINE_BINARY";
 
+/// The environment variable naming a local examples folder (such as this
+/// repo's `examples/`, set by `scripts/run.sh --examples-local`), read
+/// instead of the `logix-ide-examples` package the remote config names.
+pub const DEV_EXAMPLES_VARIABLE: &str = "LOGIX_IDE_DEV_EXAMPLES_FOLDER";
+
 /// The locally built engine to use instead of the release the remote config names: the
 /// value of `LOGIX_DEV_ENGINE_BINARY`, in every build (development and
 /// released), for Logix IDE developers and users guided by them, such as to
@@ -180,6 +192,28 @@ pub(crate) fn dev_engine_binary(
                 );
             }
             Ok(Some(path))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// The local examples folder to use instead of the `logix-ide-examples`
+/// package the remote config names: the value of
+/// `LOGIX_IDE_DEV_EXAMPLES_FOLDER`, in every build. Unset or empty means
+/// none; a value that isn't a folder is an error (never a silent fallback).
+pub(crate) fn dev_examples_folder(
+    value: Option<std::ffi::OsString>,
+) -> anyhow::Result<Option<PathBuf>> {
+    match value {
+        Some(v) if !v.is_empty() => {
+            let path = PathBuf::from(v);
+            if !path.is_dir() {
+                anyhow::bail!(
+                    "{DEV_EXAMPLES_VARIABLE} must be the path to an examples folder, not {}",
+                    path.display()
+                );
+            }
+            Ok(Some(std::fs::canonicalize(&path).unwrap_or(path)))
         }
         _ => Ok(None),
     }
@@ -242,5 +276,29 @@ mod tests {
             dev_engine_binary(Some(exe.clone().into())).unwrap(),
             Some(exe)
         );
+    }
+
+    #[test]
+    fn a_dev_examples_folder_must_be_a_folder() {
+        assert!(dev_examples_folder(None).unwrap().is_none());
+        assert!(dev_examples_folder(Some("".into())).unwrap().is_none());
+        let tmp = tempfile::tempdir().unwrap();
+        let missing = tmp.path().join("no-such-folder");
+        assert!(
+            dev_examples_folder(Some(missing.into())).is_err(),
+            "missing folder"
+        );
+        let file = tmp.path().join("not-a-folder");
+        std::fs::write(&file, "").unwrap();
+        assert!(
+            dev_examples_folder(Some(file.into())).is_err(),
+            "a file, not a folder"
+        );
+        let dir = tmp.path().join("examples");
+        std::fs::create_dir(&dir).unwrap();
+        let expected = std::fs::canonicalize(&dir).unwrap();
+        let got = dev_examples_folder(Some(dir.into())).unwrap().unwrap();
+        assert!(got.is_absolute());
+        assert_eq!(got, expected);
     }
 }

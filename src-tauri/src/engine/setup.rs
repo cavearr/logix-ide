@@ -15,7 +15,8 @@ use serde_json::{json, Value};
 use super::client::{tool_error, Engine, ProgressSink};
 use super::phase_sink;
 use super::{
-    dev_engine_binary, set_in_use, ConfigInfo, EngineInUse, InUse, Layout, DEV_ENGINE_VARIABLE,
+    dev_engine_binary, dev_examples_folder, set_in_use, ConfigInfo, EngineInUse, ExamplesInUse,
+    InUse, Layout, DEV_ENGINE_VARIABLE, DEV_EXAMPLES_VARIABLE,
 };
 use crate::package;
 use crate::platform::{self, Platform};
@@ -82,17 +83,23 @@ async fn read_config(
     }
 }
 
-/// The dependencies in place, as `read_config` and the downloads left them.
-fn record(engine: EngineInUse, cached: &Cached, source: &ConfigSource) {
+/// The dependencies in place, as `read_config` and the downloads (or local
+/// overrides) left them.
+fn record(
+    engine: EngineInUse,
+    examples: ExamplesInUse,
+    cached: Option<&Cached>,
+    source: &ConfigSource,
+) {
     set_in_use(InUse {
         engine,
-        examples: cached.examples().release.clone(),
-        config: ConfigInfo {
+        examples,
+        config: cached.map(|c| ConfigInfo {
             source: source.location.clone(),
             is_override: source.is_override,
-            channel: cached.channel.clone(),
-            read_at: cached.fetched,
-        },
+            channel: c.channel.clone(),
+            read_at: c.fetched,
+        }),
     });
 }
 
@@ -125,7 +132,9 @@ async fn ensure_examples(
 /// it with its `get_engine_info`. It can already answer what needs no FPGA
 /// tools, such as `get_catalog`; its packages may still be missing. With a
 /// local engine (`LOGIX_DEV_ENGINE_BINARY`) the config still gives the
-/// examples.
+/// examples unless `LOGIX_IDE_DEV_EXAMPLES_FOLDER` is also set; when both
+/// are local (and no remote config override is set), failing to read the
+/// remote config offline is logged rather than fatal.
 pub async fn start<F>(emit: F) -> Result<(Engine, Value)>
 where
     F: Fn(SetupEvent) + Send + Sync + Clone + 'static,
@@ -138,6 +147,8 @@ where
     let source = ConfigSource::from_env().context(MSG_CONFIG)?;
     let layout = Layout::new(&platform.data_dir()?, &source);
     let dev = dev_engine_binary(std::env::var_os(DEV_ENGINE_VARIABLE)).context(MSG_START)?;
+    let dev_examples =
+        dev_examples_folder(std::env::var_os(DEV_EXAMPLES_VARIABLE)).context(MSG_START)?;
 
     // Logix IDE's own developer settings, shown from the start; the
     // engine's are added once it runs.
@@ -164,13 +175,44 @@ where
             layout.config_dir.display()
         ));
     }
-    let config = read_config(&layout, &source, platform, source.is_override)
-        .await
-        .context(MSG_CONFIG)?;
-    if let Some(line) = remote_config::channel_line(&config.channel) {
+    let config = if dev.is_some() && dev_examples.is_some() && !source.is_override {
+        match read_config(&layout, &source, platform, false).await {
+            Ok(c) => Some(c),
+            Err(e) => {
+                crate::log!(
+                    "Couldn't read the remote config (not needed with local engine and examples): {e:#}"
+                );
+                None
+            }
+        }
+    } else {
+        Some(
+            read_config(&layout, &source, platform, source.is_override)
+                .await
+                .context(MSG_CONFIG)?,
+        )
+    };
+    if let Some(line) = config
+        .as_ref()
+        .and_then(|c| remote_config::channel_line(&c.channel))
+    {
         log(line);
     }
-    ensure_examples(platform, &layout, &config, &log).await?;
+    let examples_in_use = match dev_examples {
+        Some(dir) => {
+            log(format!(
+                "Using the local examples folder {} ({DEV_EXAMPLES_VARIABLE}).",
+                dir.display()
+            ));
+            crate::examples::set_root(&dir);
+            ExamplesInUse::Local(dir)
+        }
+        None => {
+            let cfg = config.as_ref().expect("remote config was read");
+            ensure_examples(platform, &layout, cfg, &log).await?;
+            ExamplesInUse::Release(cfg.examples().release.clone())
+        }
+    };
 
     let (exe, folder, in_use) = match dev {
         Some(exe) => {
@@ -185,7 +227,11 @@ where
             )
         }
         None => {
-            let dep = config.engine().clone();
+            let dep = config
+                .as_ref()
+                .expect("remote config was read")
+                .engine()
+                .clone();
             let progress = {
                 let emit = emit.clone();
                 let message = format!("Downloading Logix Engine {}", shown(&dep.release));
@@ -222,7 +268,7 @@ where
             )
         }
     };
-    record(in_use, &config, &source);
+    record(in_use, examples_in_use, config.as_ref(), &source);
 
     tokio::fs::create_dir_all(&folder)
         .await
@@ -301,7 +347,8 @@ pub struct Updated {
 /// always, with `force`: Check for Updates) and downloads the examples and
 /// the engine release it names if they're new ones. The caller then starts
 /// the new engine (`Updated::engine`); the operation runs on it. A local
-/// engine (`LOGIX_DEV_ENGINE_BINARY`) is never replaced. Without `force`, a
+/// engine (`LOGIX_DEV_ENGINE_BINARY`) or local examples folder
+/// (`LOGIX_IDE_DEV_EXAMPLES_FOLDER`) is never replaced. Without `force`, a
 /// config that can't be read (such as offline) isn't an error: what's in
 /// place stays, and the next check waits an hour.
 pub async fn update_if_due(
@@ -310,6 +357,7 @@ pub async fn update_if_due(
     progress: &(dyn Fn(String, Option<u32>) + Send + Sync),
 ) -> Result<Updated> {
     let dev = dev_engine_binary(std::env::var_os(DEV_ENGINE_VARIABLE))?;
+    let dev_examples = dev_examples_folder(std::env::var_os(DEV_EXAMPLES_VARIABLE))?;
     let platform = platform::current_implemented()?;
     let source = ConfigSource::from_env()?;
     let layout = Layout::new(&platform.data_dir()?, &source);
@@ -339,9 +387,18 @@ pub async fn update_if_due(
         checked: true,
         ..Updated::default()
     };
-    updated
-        .lines
-        .extend(ensure_examples(platform, &layout, &config, &log).await?);
+    let examples_in_use = match dev_examples {
+        Some(dir) => {
+            crate::examples::set_root(&dir);
+            ExamplesInUse::Local(dir)
+        }
+        None => {
+            updated
+                .lines
+                .extend(ensure_examples(platform, &layout, &config, &log).await?);
+            ExamplesInUse::Release(config.examples().release.clone())
+        }
+    };
     let in_use = match dev {
         Some(exe) => EngineInUse::Local(exe),
         None => {
@@ -374,7 +431,7 @@ pub async fn update_if_due(
             EngineInUse::Release(dep.release)
         }
     };
-    record(in_use, &config, &source);
+    record(in_use, examples_in_use, Some(&config), &source);
     Ok(updated)
 }
 
@@ -861,6 +918,7 @@ mod tests {
             }
         };
         std::env::remove_var(DEV_ENGINE_VARIABLE);
+        std::env::remove_var(DEV_EXAMPLES_VARIABLE);
         let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join(remote_config::repo_path());
