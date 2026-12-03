@@ -10,7 +10,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::engine::{self, Engine, EngineInUse, InUse};
+use crate::engine::{self, Engine, EngineInUse, ExamplesInUse, InUse};
 use crate::platform::Platform;
 use crate::remote_config;
 
@@ -87,6 +87,7 @@ fn detail(label: &str, value: impl Into<String>) -> Detail {
 pub fn ide_developer_settings() -> Vec<DeveloperSetting> {
     [
         engine::DEV_ENGINE_VARIABLE,
+        engine::DEV_EXAMPLES_VARIABLE,
         remote_config::CHANNEL_VARIABLE,
         remote_config::DEV_REMOTE_CONFIG_VARIABLE,
     ]
@@ -154,49 +155,46 @@ pub fn build(
             .notes
             .push("Logix Engine: not chosen yet (setup hasn't finished)".into()),
         Some(u) => {
-            let c = &u.config.channel;
-            ide.channel = Some(c.name.clone());
-            let mut summary = vec![format!("channel {}", c.name)];
-            if !commit.is_empty() {
-                summary.push(format!("commit {commit}"));
-            }
-            summary.push(format!("remote config {}", remote_config::CONFIG_VERSION));
-            ide.notes.push(summary.join(", "));
-            ide.details.push(detail(
-                "Channel",
-                format!("{} ({}), reads {}", c.name, c.how, c.file),
-            ));
-            ide.details.push(detail(
-                "Remote config",
-                format!(
-                    "{}, from {}",
-                    remote_config::CONFIG_VERSION,
-                    u.config.source
-                ),
-            ));
-            ide.details
-                .push(detail("Read", remote_config::utc_time(u.config.read_at)));
-            let named_by = format!(
-                "Logix IDE's remote config {}, {}",
-                remote_config::CONFIG_VERSION,
-                c.file
-            );
-            ide.children.push(engine_entry(u, &engine, &named_by));
-            ide.children.push(VersionEntry {
-                name: remote_config::EXAMPLES.into(),
-                version: crate::version::shown(&u.examples),
-                kind: "package".into(),
-                channel: None,
-                overridden_by: None,
-                notes: Vec::new(),
-                problem: None,
-                details: vec![
-                    detail("Repo", remote_config::CONFIG_REPO),
-                    detail("Release", &u.examples),
-                    detail("Pinned in", &named_by),
-                ],
-                children: Vec::new(),
-            });
+            let named_by = match &u.config {
+                Some(cfg) => {
+                    let c = &cfg.channel;
+                    ide.channel = Some(c.name.clone());
+                    let mut summary = vec![format!("channel {}", c.name)];
+                    if !commit.is_empty() {
+                        summary.push(format!("commit {commit}"));
+                    }
+                    summary.push(format!("remote config {}", remote_config::CONFIG_VERSION));
+                    ide.notes.push(summary.join(", "));
+                    ide.details.push(detail(
+                        "Channel",
+                        format!("{} ({}), reads {}", c.name, c.how, c.file),
+                    ));
+                    ide.details.push(detail(
+                        "Remote config",
+                        format!("{}, from {}", remote_config::CONFIG_VERSION, cfg.source),
+                    ));
+                    ide.details
+                        .push(detail("Read", remote_config::utc_time(cfg.read_at)));
+                    Some(format!(
+                        "Logix IDE's remote config {}, {}",
+                        remote_config::CONFIG_VERSION,
+                        c.file
+                    ))
+                }
+                None => {
+                    let mut summary = vec!["local build".to_string()];
+                    if !commit.is_empty() {
+                        summary.push(format!("commit {commit}"));
+                    }
+                    summary.push("remote config not read yet".to_string());
+                    ide.notes.push(summary.join(", "));
+                    None
+                }
+            };
+            ide.children
+                .push(engine_entry(u, &engine, named_by.as_deref()));
+            ide.children
+                .push(examples_entry(&u.examples, named_by.as_deref()));
         }
     }
     let text = text(&facts, &developer_settings, &ide);
@@ -210,7 +208,7 @@ pub fn build(
 
 /// The engine's entry: its own tree when it runs, marked when it's a local
 /// binary; otherwise the release in use, and why there's no more.
-fn engine_entry(u: &InUse, engine: &EnginePart, named_by: &str) -> VersionEntry {
+fn engine_entry(u: &InUse, engine: &EnginePart, named_by: Option<&str>) -> VersionEntry {
     let mut entry = match engine {
         EnginePart::Info(info) => serde_json::from_value::<VersionEntry>(info["versions"].clone())
             .unwrap_or_else(|e| VersionEntry {
@@ -247,7 +245,9 @@ fn engine_entry(u: &InUse, engine: &EnginePart, named_by: &str) -> VersionEntry 
             if !entry.details.iter().any(|d| d.label == "Release") {
                 entry.details.push(detail("Release", r));
             }
-            entry.details.push(detail("Pinned in", named_by));
+            if let Some(named_by) = named_by {
+                entry.details.push(detail("Pinned in", named_by));
+            }
         }
         EngineInUse::Local(path) => {
             entry.overridden_by = Some(engine::DEV_ENGINE_VARIABLE.into());
@@ -260,6 +260,46 @@ fn engine_entry(u: &InUse, engine: &EnginePart, named_by: &str) -> VersionEntry 
         }
     }
     entry
+}
+
+/// The examples' entry: the downloaded release, or a local folder override.
+fn examples_entry(examples: &ExamplesInUse, named_by: Option<&str>) -> VersionEntry {
+    match examples {
+        ExamplesInUse::Release(r) => {
+            let mut details = vec![
+                detail("Repo", remote_config::CONFIG_REPO),
+                detail("Release", r),
+            ];
+            if let Some(named_by) = named_by {
+                details.push(detail("Pinned in", named_by));
+            }
+            VersionEntry {
+                name: remote_config::EXAMPLES.into(),
+                version: crate::version::shown(r),
+                kind: "package".into(),
+                channel: None,
+                overridden_by: None,
+                notes: Vec::new(),
+                problem: None,
+                details,
+                children: Vec::new(),
+            }
+        }
+        ExamplesInUse::Local(path) => VersionEntry {
+            name: remote_config::EXAMPLES.into(),
+            version: "local folder".into(),
+            kind: "package".into(),
+            channel: None,
+            overridden_by: Some(engine::DEV_EXAMPLES_VARIABLE.into()),
+            notes: vec![format!("dev override: {}", engine::DEV_EXAMPLES_VARIABLE)],
+            problem: None,
+            details: vec![
+                detail("Folder", path.display().to_string()),
+                detail("Variable", engine::DEV_EXAMPLES_VARIABLE),
+            ],
+            children: Vec::new(),
+        },
+    }
 }
 
 /// The report as text, what Copy gives: Logix IDE's facts, the developer
@@ -403,8 +443,8 @@ mod tests {
     fn in_use(engine: EngineInUse, how: &str, file: &str) -> InUse {
         InUse {
             engine,
-            examples: "2026-11-15".into(),
-            config: engine::ConfigInfo {
+            examples: ExamplesInUse::Release("2026-11-15".into()),
+            config: Some(engine::ConfigInfo {
                 source: "https://raw.githubusercontent.com/openlogix/logix-ide/main/remote-config/logix-ide/001/".into(),
                 is_override: false,
                 channel: remote_config::Channel {
@@ -413,7 +453,7 @@ mod tests {
                     file: file.into(),
                 },
                 read_at: 1_794_441_600,
-            },
+            }),
         }
     }
 
@@ -568,6 +608,103 @@ Logix IDE 2026.11.15
             ),
             "{}",
             none.text
+        );
+    }
+
+    #[test]
+    fn marks_a_local_examples_folder_and_works_offline_without_remote_config() {
+        let mut u = in_use(
+            EngineInUse::Local("/w/logix-engine".into()),
+            "local build",
+            "dev-channel.jsonc",
+        );
+        u.examples = ExamplesInUse::Local("/w/logix-ide/examples".into());
+        let info = build(
+            "2026.12.01",
+            "973dd78",
+            "macOS 26.5 (darwin-arm64)",
+            None,
+            Some(&u),
+            EnginePart::Info(engine_info()),
+            vec![
+                DeveloperSetting {
+                    name: "LOGIX_DEV_ENGINE_BINARY".into(),
+                    value: "/w/logix-engine".into(),
+                },
+                DeveloperSetting {
+                    name: "LOGIX_IDE_DEV_EXAMPLES_FOLDER".into(),
+                    value: "/w/logix-ide/examples".into(),
+                },
+            ],
+        );
+        let examples = &info.versions.children[1];
+        assert_eq!(examples.name, "logix-ide-examples");
+        assert_eq!(examples.version, "local folder");
+        assert_eq!(
+            examples.overridden_by.as_deref(),
+            Some("LOGIX_IDE_DEV_EXAMPLES_FOLDER")
+        );
+        assert_eq!(
+            examples.notes,
+            ["dev override: LOGIX_IDE_DEV_EXAMPLES_FOLDER"]
+        );
+        assert_eq!(
+            examples.details,
+            [
+                detail("Folder", "/w/logix-ide/examples"),
+                detail("Variable", "LOGIX_IDE_DEV_EXAMPLES_FOLDER"),
+            ]
+        );
+        assert!(
+            info.text.contains(
+                "└─ logix-ide-examples local folder\n        dev override: LOGIX_IDE_DEV_EXAMPLES_FOLDER"
+            ),
+            "{}",
+            info.text
+        );
+
+        // Offline startup with both local engine and local examples: no remote config was read.
+        let offline = InUse {
+            engine: EngineInUse::Local("/w/logix-engine".into()),
+            examples: ExamplesInUse::Local("/w/logix-ide/examples".into()),
+            config: None,
+        };
+        let offline_info = build(
+            "2026.12.01",
+            "973dd78",
+            "macOS 26.5 (darwin-arm64)",
+            None,
+            Some(&offline),
+            EnginePart::Info(engine_info()),
+            vec![
+                DeveloperSetting {
+                    name: "LOGIX_DEV_ENGINE_BINARY".into(),
+                    value: "/w/logix-engine".into(),
+                },
+                DeveloperSetting {
+                    name: "LOGIX_IDE_DEV_EXAMPLES_FOLDER".into(),
+                    value: "/w/logix-ide/examples".into(),
+                },
+            ],
+        );
+        assert!(offline_info.versions.channel.is_none());
+        assert_eq!(
+            offline_info.versions.notes,
+            ["local build, commit 973dd78, remote config not read yet"]
+        );
+        assert!(
+            offline_info.text.contains(
+                "Logix IDE 2026.12.01\n│    local build, commit 973dd78, remote config not read yet\n├─ Logix Engine 2026.11.14"
+            ),
+            "{}",
+            offline_info.text
+        );
+        assert!(
+            offline_info.text.contains(
+                "└─ logix-ide-examples local folder\n        dev override: LOGIX_IDE_DEV_EXAMPLES_FOLDER"
+            ),
+            "{}",
+            offline_info.text
         );
     }
 }
