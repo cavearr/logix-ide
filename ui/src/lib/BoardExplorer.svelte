@@ -15,7 +15,6 @@
   import { backend, type Board, type Example, type FpgaFamily } from "./backend";
   import { customNote } from "./boards";
   import { expanded, expandGroup, toggleGroup } from "./expandedGroups.svelte";
-  import Icon from "./Icon.svelte";
   import {
     KINDS,
     buildModel,
@@ -81,13 +80,6 @@
     const f = familyOfRef(model, current);
     if (f && current.kind !== "family") untrack(() => expandGroup(f.label));
   });
-
-  /** A resource's origin on a board built on a supported board, and its tooltip. */
-  const ORIGIN: Record<string, [string, string]> = {
-    changed: ["Changed", "Changed in this project"],
-    added: ["Added", "Added in this project"],
-    hidden: ["Removed", "Removed in this project: designs can't use it"],
-  };
 
   /** Shows an item: its details, and its kind's list. */
   function show(ref: Ref) {
@@ -197,9 +189,7 @@
                 <li>
                   <button class="item" class:selected={isSel} onclick={() => show(item.ref)} use:scrollIfSelected={isSel}>
                     <span class="item-label"
-                      >{item.label}{#if item.custom}<span class="custom" title={item.custom}
-                          ><Icon name="board" size={12} /></span
-                        >{/if}</span
+                      >{item.label}{#if item.custom}<span class="custom" title={item.custom}>(custom)</span>{/if}</span
                     >
                     <span class="hint">{item.hint}</span>
                   </button>
@@ -216,9 +206,7 @@
         {#if details}
           <div class="kind-label">{details.kindLabel}</div>
           <h3>
-            {details.title}{#if currentBoard?.custom}<span class="custom" title={customNote(currentBoard)}
-                ><Icon name="board" size={14} /></span
-              >{/if}
+            {details.title}{#if currentBoard?.custom}<span class="custom" title={customNote(currentBoard)}>(custom)</span>{/if}
           </h3>
           <table class="facts">
             <tbody>
@@ -253,8 +241,7 @@
                   {#each s.links as l (l.ref.kind + l.ref.id)}
                     <li>
                       <button class="link" onclick={() => show(l.ref)}>{l.label}</button
-                      >{#if l.custom}<span class="custom" title={l.custom}><Icon name="board" size={12} /></span
-                        >{/if}
+                      >{#if l.custom}<span class="custom" title={l.custom}>(custom)</span>{/if}
                       {#if l.hint}<span class="muted">{l.hint}</span>{/if}
                     </li>
                   {/each}
@@ -266,18 +253,13 @@
               <table class="resources">
                 <thead
                   ><tr
-                    ><th>Port</th><th>Type</th><th>Pins</th><th>Notes</th>{#if s.rows.some((r) => r.origin)}<th></th>{/if}</tr
+                    ><th>Port</th><th>Type</th><th>Pins</th><th>Notes</th></tr
                   ></thead
                 >
                 <tbody>
                   {#each s.rows as r (r.name)}
-                    <tr class:hidden={r.origin === "hidden"}
-                      ><td><code>{r.name}</code></td><td>{r.type}</td><td>{r.pins}</td><td>{r.notes}</td
-                      >{#if s.rows.some((x) => x.origin)}<td
-                          >{#if r.origin}<span class="origin {r.origin}" title={ORIGIN[r.origin][1]}
-                              >{ORIGIN[r.origin][0]}</span
-                            >{/if}</td
-                        >{/if}</tr
+                    <tr
+                      ><td><code>{r.name}</code></td><td>{r.type}</td><td>{r.pins}</td><td>{r.notes}</td></tr
                     >
                   {/each}
                 </tbody>
@@ -476,35 +458,20 @@
     font-size: 12px;
     white-space: nowrap;
   }
-  /* A custom board's mark: the board picker's. */
-  tr.hidden td:not(:last-child) {
-    opacity: 0.5;
-    text-decoration: line-through;
-  }
-  .origin {
-    padding: 1px 6px;
-    border-radius: 8px;
-    font-size: 11px;
-    background: var(--banner-bg);
-    color: var(--accent);
-    white-space: nowrap;
-  }
-  .origin.hidden {
-    color: var(--muted);
-  }
   .section .setup {
     margin-left: 10px;
     font-size: 12px;
     font-weight: normal;
   }
+  /* A board that isn't a supported board as it is: the board picker's
+     "(custom)". */
   .custom {
-    display: inline-flex;
-    flex: none;
-    opacity: 0.6;
-    vertical-align: -2px;
     margin-left: 4px;
+    color: var(--muted);
+    font-weight: normal;
   }
-  .item.selected .hint {
+  .item.selected .hint,
+  .item.selected .custom {
     color: inherit;
   }
   .empty {

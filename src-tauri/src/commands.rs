@@ -592,9 +592,45 @@ pub async fn read_board_file(folder: String, id: String) -> Result<Option<String
     Ok(blocking(move || project::read_board_file(Path::new(&folder), &id)).await??)
 }
 
-/// What Board Setup's Save did: `written` or `deleted`, or `refused` with
-/// the problems Logix Engine found in the new file, which was then left as
-/// it was.
+/// Board Setup in a project never saved: a scratch folder whose boards
+/// folder starts as a copy of `source`'s (the example it starts from), where
+/// its board files are kept until Save As copies them into the project
+/// (`project::stage_boards`). One at a time: a new one replaces the last.
+#[tauri::command]
+pub async fn stage_boards(source: Option<String>) -> Result<String, UserError> {
+    let scratch = platform::current_implemented()?
+        .data_dir()?
+        .join("_scratch")
+        .join("unsaved-boards");
+    let path = scratch.clone();
+    blocking(move || project::stage_boards(source.as_deref().map(Path::new), &scratch)).await??;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// Board `board`'s complete file, as Logix Engine has it
+/// (`get_board_file`): a supported board's, or one of the project's in
+/// `folder` (`saved`: whether it's the saved project's, not an unsaved
+/// project's scratch folder, for how the engine names its files). Board Setup starts a new
+/// board from it.
+#[tauri::command]
+pub async fn board_file(
+    state: State<'_, AppState>,
+    board: String,
+    folder: Option<String>,
+    saved: bool,
+) -> Result<serde_json::Map<String, serde_json::Value>, UserError> {
+    let engine = ready_engine(&state).await?;
+    Ok(engine::board_file(
+        &engine,
+        &board,
+        boards_file(folder.as_deref(), saved).as_ref(),
+    )
+    .await
+    .context("Couldn't read the board from Logix Engine.")?)
+}
+
+/// What Board Setup's Save did: `written`, or `refused` with the problems
+/// Logix Engine found in the new file, which was then left as it was.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BoardSave {
@@ -604,28 +640,26 @@ pub struct BoardSave {
 
 /// Writes the project's board file `boards/<id>.json` from Board Setup
 /// (`project::board_file_text`): `fields` sets or, with `null`, removes its
-/// top-level fields; the file starts from board `from`'s when given (Save as
-/// New Board), and `new_board` refuses an existing file. Logix Engine reads
-/// the new file first, in a scratch copy of the boards folder, and a file it
-/// finds problems in isn't written: every engine tool would reject the
-/// project's boards folder. Problems in the folder's other files don't stop
-/// it.
+/// top-level fields, and `new_board` starts an empty file, refusing an
+/// existing one. `folder` is the project's, or an unsaved project's
+/// scratch folder (`stage_boards`). Logix Engine reads the new file first,
+/// in a scratch copy of the boards folder, and a file it finds problems in isn't written: every
+/// engine tool would reject the project's boards folder. Problems in the
+/// folder's other files don't stop it.
 #[tauri::command]
 pub async fn save_board_file(
     state: State<'_, AppState>,
     folder: String,
     id: String,
-    from: Option<String>,
     fields: serde_json::Map<String, serde_json::Value>,
     new_board: bool,
 ) -> Result<BoardSave, UserError> {
     let dir = PathBuf::from(&folder);
     let text = {
         let (dir, id) = (dir.clone(), id.clone());
-        blocking(move || project::board_file_text(&dir, &id, from.as_deref(), &fields, new_board))
-            .await??
+        blocking(move || project::board_file_text(&dir, &id, &fields, new_board)).await??
     };
-    if let Some(text) = &text {
+    {
         let scratch = platform::current_implemented()?
             .data_dir()?
             .join("_scratch")
@@ -651,7 +685,7 @@ pub async fn save_board_file(
                 Some(found) => found
                     .iter()
                     .map(
-                        |d| match d.line.and_then(|n| project::resource_at_line(text, n)) {
+                        |d| match d.line.and_then(|n| project::resource_at_line(&text, n)) {
                             Some(name) => format!("{name}: {}", d.message),
                             None => d.message.clone(),
                         },
@@ -666,13 +700,9 @@ pub async fn save_board_file(
             }
         }
     }
-    let saved = blocking(move || project::write_board_file(&dir, &id, text.as_deref(), new_board))
-        .await??;
+    blocking(move || project::write_board_file(&dir, &id, &text)).await??;
     Ok(BoardSave {
-        result: match saved {
-            project::BoardFileSaved::Written => "written",
-            project::BoardFileSaved::Deleted => "deleted",
-        },
+        result: "written",
         problems: Vec::new(),
     })
 }
@@ -2056,7 +2086,9 @@ pub fn copy_project_path(dir: String) -> Result<String, UserError> {
 /// Asks for a new project name and location, then creates the project
 /// there, copying the other contents of `source_dir` (except `removed`) if
 /// given. The dialog starts next to `project_dir`, the project's own
-/// folder (none for a project never saved). `None` if cancelled.
+/// folder (none for a project never saved). `boards_dir`: where Board Setup
+/// kept the board files of a project never saved (`stage_boards`), which
+/// become its boards folder. `None` if cancelled.
 #[tauri::command]
 // A Tauri command: its arguments are the UI call's named fields.
 #[allow(clippy::too_many_arguments)]
@@ -2070,6 +2102,7 @@ pub async fn save_project_as_dialog(
     board: Option<String>,
     variant: project::Variant,
     serial_baud: Option<u32>,
+    boards_dir: Option<String>,
 ) -> Result<Option<ProjectDoc>, UserError> {
     let mut dialog = app.dialog().file().set_title("Save Project As");
     // Start next to the project's own folder (a project never saved, even
@@ -2110,6 +2143,9 @@ pub async fn save_project_as_dialog(
                 Ok(())
             },
         )?;
+        if let Some(staged) = &boards_dir {
+            project::replace_boards(&target, Path::new(staged))?;
+        }
         project::load(&target)
     })
     .await??;
