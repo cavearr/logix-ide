@@ -1737,6 +1737,26 @@ test("Board Setup customizes the project's board, saving its changes in the boar
   await ok.click();
   await expect(row("uart").locator(".origin")).toHaveText("Added");
 
+  // A PMOD: its 12 positions, 5 and 11 GND and 6 and 12 3.3V fixed, the other 8 pins;
+  // no I/O standard on an iCE40 board.
+  await dialog.getByLabel("Add a resource").selectOption("pmod");
+  await expect(dialog.getByRole("heading", { name: /^New PMOD/ })).toBeVisible();
+  // Drawn facing the connector: 6 to 1 on top, 12 to 7 below.
+  const cells = dialog.locator(".pmod .pmod-cell .pos");
+  await expect(cells).toHaveText(["6", "5", "4", "3", "2", "1", "12", "11", "10", "9", "8", "7"]);
+  const cell = (n: number) => dialog.locator(".pmod-cell", { has: page.locator(`.pos:text-is("${n}")`) });
+  for (const [n, power] of [[5, "GND"], [6, "3.3V"], [11, "GND"], [12, "3.3V"]] as const) {
+    await expect(cell(n).locator(".fixed")).toHaveText(power);
+    await expect(cell(n).locator("input")).toHaveCount(0);
+  }
+  await expect(dialog.locator(".pmod input")).toHaveCount(8);
+  // A pin that isn't the FPGA's is marked in its cell and named under the drawing.
+  await dialog.getByLabel("Position 7", { exact: true }).fill("99");
+  await expect(dialog.getByLabel("Position 7", { exact: true })).toHaveClass(/warn/);
+  await expect(dialog.locator(".note.warn")).toHaveText("Not a pin of ICE40UP5K-SG48: position 7.");
+  await expect(dialog.locator(".row", { hasText: "I/O standard" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).first().click();
+
   // A header: a table of positions, each wired to a pin, power, a net, nothing or unknown.
   await dialog.getByLabel("Add a resource").selectOption("header");
   await expect(dialog.getByRole("heading", { name: "New Header" })).toBeVisible();

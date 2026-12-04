@@ -297,7 +297,38 @@ export interface Connector {
 /** A PMOD's positions for its 8 pins: 1 to 4, then 7 to 10 (5 and 11 are GND, 6 and 12 are 3.3V). */
 export const PMOD_POSITIONS = ["1", "2", "3", "4", "7", "8", "9", "10"];
 
+/**
+ * A PMOD's 12 positions, in order, for Board Setup's form: each signal
+ * position with its index in `pins`, each power position with its supply.
+ */
+export const PMOD_LAYOUT: { position: string; index: number; power?: string }[] = [
+  ...PMOD_POSITIONS.slice(0, 4).map((position, index) => ({ position, index })),
+  { position: "5", index: -1, power: "GND" },
+  { position: "6", index: -1, power: "3.3V" },
+  ...PMOD_POSITIONS.slice(4).map((position, i) => ({ position, index: i + 4 })),
+  { position: "11", index: -1, power: "GND" },
+  { position: "12", index: -1, power: "3.3V" },
+];
+
 /** The board's connectors (PMODs and headers) and their positions wired to FPGA pins. */
+/**
+ * A PMOD drawn as you see it facing the connector from the board's edge,
+ * as in Digilent's PMOD specification: 6 to 1 on top, 12 to 7 below,
+ * pin 1 at the top right.
+ */
+export const PMOD_DRAWING = [
+  ["6", "5", "4", "3", "2", "1"],
+  ["12", "11", "10", "9", "8", "7"],
+].map((row) => row.map((position) => PMOD_LAYOUT.find((p) => p.position === position)!));
+
+/**
+ * A PMOD's 8 pins copied from a connector's positions 1 to 4 and 7 to 10
+ * (a PMOD of the board, or a header numbered as one); "" where it has none.
+ */
+export function pmodPinsFrom(c: Connector): string[] {
+  return PMOD_POSITIONS.map((pos) => c.pins.find((p) => p.position === pos)?.pin ?? "");
+}
+
 export function connectors(resources: Record<string, Res | null>): Connector[] {
   const out: Connector[] = [];
   for (const [name, r] of Object.entries(resources)) {
