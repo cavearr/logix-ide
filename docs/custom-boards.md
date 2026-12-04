@@ -37,11 +37,9 @@ Explorer's resources. Save the project first: the changes go in its
 **boards** folder.
 
 - **Add a Resource…** adds a clock, LEDs, an RGB LED, buttons, switches, a
-  UART, a PMOD connector or other pins. Type each FPGA pin, or use **Choose
-  a connector position…** next to it: choosing a position of one of the
-  board's connectors, such as a PMOD's pin 3, fills in the FPGA pin wired to
-  it. A pin field suggests the FPGA's pins
-  as you type, and says so when a pin isn't one of them.
+  UART, a PMOD connector or other pins. Type each FPGA pin: a pin field
+  suggests the FPGA's pins as you type, and says so when a pin isn't one of
+  them.
 - A PMOD is drawn as you see the connector facing it, as in Digilent's PMOD
   specification: positions 6 to 1 on top, with pin 1 at the top right, and
   12 to 7 below. Positions 5 and 11 are GND and 6 and 12 are 3.3V, so you
@@ -51,17 +49,24 @@ Explorer's resources. Save the project first: the changes go in its
   red, with what's wrong right under the drawing.
 - The I/O standard field offers only the standards the board's FPGA has.
   iCE40 FPGAs have none, so their resources don't ask for one.
+- At the top, Board Setup shows the board's FPGA and how the board is
+  defined: **built on** a supported board (only your changes are saved, and
+  the rest follows that board's updates in Logix Catalog) or **in full** in
+  the project (every resource is saved, and Logix Catalog's updates don't
+  change it).
 - The table lists each resource's name, type and pins (with the connector
   they're on, if any) and, on a board built on a supported one, its
-  **Source**: **Inherited** from the supported board, **Changed**,
-  **Added** or **Hidden**. Click a row to highlight it; double-click it to
+  **Status**: **Inherited** from the supported board, **Changed**,
+  **Added** or **Removed**. Click a row to highlight it; double-click it to
   edit it.
-- **Edit** changes a resource, **Hide** hides one of the supported board's
-  resources (designs then can't use it), and **Undo** puts it back as the
-  supported board has it.
+- Each row's buttons, whose hover text says what they do: the pencil edits
+  a resource, the minus removes it (a supported board's resource stays in
+  the list, struck through, and designs can't use it), and the turning
+  arrow restores a removed one. In a resource's panel, **Restore
+  &lt;board&gt;'s Values** puts back the values the supported board has.
 - Two resources on the same pin are marked: a design can't use both. A
   resource can't use the same pin twice.
-- **Save** keeps the changes, **Undo All Changes** goes back to the
+- **Save** keeps the changes, **Restore All** goes back to the
   supported board. Logix Engine checks the board before it's saved: if it
   finds problems, nothing is saved, and Board Setup lists them.
 
@@ -75,8 +80,13 @@ On a supported board, Board Setup saves only your changes, in
 board stays the supported one, with your changes on top, and gets the
 supported board's fixes and updates. In the board list and the Board
 Explorer it's marked as customized, and the Board Explorer marks each
-resource **Changed**, **Added** or **Hidden**. Undoing every change deletes
-the file.
+resource **Changed**, **Added** or **Removed**. Restoring every change
+deletes the file.
+
+If a file in the boards folder has problems, Logix Engine leaves out every
+board of the folder until they're fixed, so the board list shows the
+project's board as "left out: the boards folder has problems" and the
+output lists the problems.
 
 **Save as New Board…** saves the board with your changes as a new board of
 the project's own, with its own ID and name, such as `my-upduino`, and makes
