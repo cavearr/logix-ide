@@ -204,6 +204,7 @@ pub fn boards_problem_outcome(problem: &super::catalog::BoardsProblem) -> TaskOu
         devices: Vec::new(),
         driver_device: None,
         same_ids: None,
+        uart_ports: Vec::new(),
         wave_page: None,
         checked_files: Vec::new(),
         debug_session: None,
@@ -225,6 +226,7 @@ fn new_outcome() -> TaskOutcome {
         devices: Vec::new(),
         driver_device: None,
         same_ids: None,
+        uart_ports: Vec::new(),
         wave_page: None,
         checked_files: Vec::new(),
         debug_session: None,
@@ -740,6 +742,27 @@ where
 }
 
 /// A list of texts, such as the engine's `checked_files`.
+/// The ports of a choose_debug_uart error, each with its pin and which of
+/// the UART's pins it is (TX or RX).
+fn uart_ports(data: &Value) -> Vec<crate::outcome::UartPort> {
+    strings(&data["ports"])
+        .into_iter()
+        .map(|port| {
+            let pin = data["pins"][&port].as_str().map(String::from);
+            let role = pin.as_deref().and_then(|p| {
+                if data["tx"].as_str() == Some(p) {
+                    Some("TX".to_string())
+                } else if data["rx"].as_str() == Some(p) {
+                    Some("RX".to_string())
+                } else {
+                    None
+                }
+            });
+            crate::outcome::UartPort { port, pin, role }
+        })
+        .collect()
+}
+
 fn strings(v: &Value) -> Vec<String> {
     v.as_array()
         .into_iter()
@@ -785,6 +808,10 @@ fn failed(outcome: &mut TaskOutcome, error: &Value, line: &impl Fn(String)) {
         outcome.diagnostics.push(self::error(&message(error)));
     }
     outcome.action = error["action"]["code"].as_str().map(String::from);
+    // Debug: the design's ports on the debugger's UART pins.
+    if outcome.action.as_deref() == Some("choose_debug_uart") {
+        outcome.uart_ports = uart_ports(&error["data"]);
+    }
     // A design error's message repeats the tool's error line, which the
     // console already shows.
     if error["category"] != "design" && !closing_line {
@@ -1188,6 +1215,7 @@ mod tests {
             devices: Vec::new(),
             driver_device: None,
             same_ids: None,
+            uart_ports: Vec::new(),
             wave_page: None,
             checked_files: Vec::new(),
             debug_session: None,
@@ -1203,6 +1231,25 @@ mod tests {
         failed(&mut outcome, &e, &|l| lines.lock().unwrap().push(l));
         assert!(!outcome.ok);
         assert_eq!(outcome.action.as_deref(), Some("connect_board"));
+        assert!(outcome.uart_ports.is_empty());
+        // Debug's choose_debug_uart: the ports on the debugger's UART pins.
+        let mut debug = outcome.clone();
+        let uart = json!({
+            "category": "design",
+            "message": "The design uses the debugger's UART.",
+            "action": {"code": "choose_debug_uart", "description": "Choose another UART."},
+            "data": {"ports": ["uart_tx", "uart_rx"], "pins": {"uart_rx": "62", "uart_tx": "61"}, "tx": "61", "rx": "62"}
+        });
+        failed(&mut debug, &uart, &|_| {});
+        let port = |port: &str, pin: &str, role: &str| crate::outcome::UartPort {
+            port: port.into(),
+            pin: Some(pin.into()),
+            role: Some(role.into()),
+        };
+        assert_eq!(
+            debug.uart_ports,
+            [port("uart_tx", "61", "TX"), port("uart_rx", "62", "RX")]
+        );
         assert_eq!(
             outcome.diagnostics[0].message,
             "No Alhambra II is connected. Connect the Alhambra II by USB, then retry."

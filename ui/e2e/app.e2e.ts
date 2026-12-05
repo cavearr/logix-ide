@@ -98,7 +98,7 @@ test("starts with the start screen, and New / Close Project", async ({ page }) =
   await start.getByRole("button", { name: "New Project" }).click();
   await expect(tab(page, "pinout.pcf")).toBeVisible();
   await expect(tab(page, "main_tb.v")).toBeVisible();
-  await expect(page.locator(".cm-content")).toContainText("output uart_tx,");
+  await expect(page.locator(".cm-content")).toContainText("input [3:0] switches");
   await expect(output(page)).toContainText(/New project\.\s*Ready\./);
   // Close Project: back to the start screen, with the recent projects.
   await page.evaluate(() => {
@@ -796,7 +796,7 @@ test("opens a board's bare-minimum from the examples", async ({ page }) => {
   await expect(dialog).toBeHidden();
   await expect(tab(page, "pinout.pcf")).toBeVisible();
   await expect(tab(page, "main_tb.v")).toBeVisible();
-  await expect(page.locator(".cm-content")).toContainText("output uart_tx,");
+  await expect(page.locator(".cm-content")).toContainText("input [3:0] switches");
   await expect(status(page)).toHaveText("Opened bare-minimum for iCESugar v1.5.");
   // Like every command, its output ends with the result, then "Ready.".
   await expect(output(page)).toContainText(
@@ -2501,7 +2501,7 @@ test("The net picker's Debugger settings: an internal clock needs its MHz, and a
       f.otherPorts = [{ port: "/dev/cu.usbserial-A1", interface: null, description: "A serial port of a USB serial adapter" }];
     },
     [
-      { path: "main.clk", width: 1, kind: "input", can_watch: true, can_drive: false },
+      { path: "main.clk", width: 1, kind: "input", can_watch: true, can_drive: false, pin: "35", clock_mhz: 12 },
       net("main.pll_clk"),
       net("main.count", 8),
     ],
@@ -2513,13 +2513,21 @@ test("The net picker's Debugger settings: an internal clock needs its MHz, and a
   const go = picker.getByRole("button", { name: "Debug", exact: true });
   // No debug.toml yet: the settings are open, with the top-level clock and
   // the board's UART.
-  await expect(picker.getByLabel("Clock")).toHaveValue("clk");
+  await expect(picker.getByLabel("Clock", { exact: true })).toHaveValue("clk");
   await expect(picker.getByLabel("UART")).toHaveValue("uart");
+  // The board's clock and UART: their frequency and pins shown, grayed,
+  // since the board fixes them.
+  await expect(picker.getByLabel("Frequency")).toBeDisabled();
+  await expect(picker.getByLabel("Frequency")).toHaveValue("12");
+  await expect(picker.getByLabel("Clock pin")).toHaveValue("35");
+  await expect(picker.getByLabel("Board TX pin")).toBeDisabled();
+  await expect(picker.getByLabel("Board TX pin")).toHaveValue("6");
+  await expect(picker.getByLabel("Board RX pin")).toHaveValue("4");
   await all.getByLabel("Watch main.count").check();
   await expect(go).toBeEnabled();
   // An internal net as the clock: it's no longer offered as a net, and it
   // needs its frequency.
-  await picker.getByLabel("Clock").selectOption("main.pll_clk");
+  await picker.getByLabel("Clock", { exact: true }).selectOption("main.pll_clk");
   await expect(all.getByLabel("Watch main.pll_clk")).toHaveCount(0);
   await expect(picker).toContainText("An internal clock needs its frequency in MHz.");
   await expect(go).toBeDisabled();
@@ -2555,6 +2563,35 @@ test("The net picker's Debugger settings: an internal clock needs its MHz, and a
   expect(f.settings).toEqual([{ clock: "main.pll_clk", clockMhz: 48, uart: null, tx: "2", rx: "3", baud: 921600 }]);
   // The port isn't in debug.toml: it goes with the run.
   expect(f.port).toBe("/dev/cu.usbserial-A1");
+});
+
+test("Debug on a design that uses the debugger's UART: its settings open again, naming the ports", async ({ page }) => {
+  await start(page);
+  await page.evaluate(() => {
+    (window as unknown as { __fake: { debugUartPorts: unknown[] } }).__fake.debugUartPorts = [
+      { port: "uart_tx", pin: "6", role: "TX" },
+      { port: "uart_rx", pin: "4", role: "RX" },
+    ];
+  });
+  await menu(page, "debug");
+  const picker = page.getByRole("dialog", { name: "Choose the Nets to Debug" });
+  await picker.getByRole("region", { name: "All nets" }).getByLabel("Watch main.led").check();
+  await picker.getByRole("button", { name: "Debug", exact: true }).click();
+  // The engine's error stays in the status bar; the picker opens again with
+  // the settings open and the notice.
+  await expect(status(page)).toContainText("The debugger's UART pins are already used by the design");
+  await expect(picker).toBeVisible();
+  await expect(picker.getByRole("alert")).toHaveText(
+    "The debugger's UART pins are already used by the design: TX pin 6 (uart_tx) and RX pin 4 (uart_rx). Remove these ports from the design, or choose another UART below.",
+  );
+  await expect(picker.getByLabel("UART")).toBeVisible();
+  // Another UART: Debug goes on.
+  await picker.getByLabel("UART").selectOption({ label: "TX and RX pins (a USB serial adapter)" });
+  await picker.getByLabel("TX pin").fill("2");
+  await picker.getByLabel("RX pin").fill("3");
+  await picker.getByRole("button", { name: "Debug", exact: true }).click();
+  await expect(picker).toBeHidden();
+  await expect(status(page)).toContainText("Debugger ready");
 });
 
 test("The net picker shows the design's hierarchy, and the filter opens the branches with matches", async ({ page }) => {

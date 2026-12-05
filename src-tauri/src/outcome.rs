@@ -67,6 +67,12 @@ pub struct TaskOutcome {
     /// For Upload with `confirm_same_ids`: the engine's question, naming
     /// the other devices with the same USB IDs (they'd get WinUSB too).
     pub same_ids: Option<crate::engine::Consent>,
+    /// For Debug with `choose_debug_uart`: the design's ports on the
+    /// debugger's UART pins (the engine's `data.ports`, with `data.pins`,
+    /// `data.tx` and `data.rx`), so Debug's settings can name them and ask
+    /// for another UART. Left out when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub uart_ports: Vec<UartPort>,
     /// For Simulate: the engine's waveform viewer page. Not sent to the
     /// UI: the backend shows it in the waveform window.
     #[serde(skip)]
@@ -83,6 +89,18 @@ pub struct TaskOutcome {
     /// the backend shows it in the Debugger window.
     #[serde(skip)]
     pub debug_url: Option<String>,
+}
+
+/// A port of the design on one of the debugger's UART pins.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UartPort {
+    /// The port's name, such as `uart_tx`.
+    pub port: String,
+    /// Its pin, such as `61`, when the engine gives it.
+    pub pin: Option<String>,
+    /// `TX` or `RX`: which of the UART's pins it is on, when known.
+    pub role: Option<String>,
 }
 
 /// A device that needs a driver before Upload can program it.

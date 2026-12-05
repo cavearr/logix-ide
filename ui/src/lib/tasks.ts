@@ -1,4 +1,4 @@
-import type { Diagnostic, Task, TaskOutcome } from "./backend";
+import type { Diagnostic, Task, TaskOutcome, UartPort } from "./backend";
 import { BOARDS_FOLDER_NAME, isBoardFile, isHidden } from "./workingProject";
 
 const VERB: Record<Task, { running: string; done: string; noun: string }> = {
@@ -113,4 +113,16 @@ export function testbenchLines(outcome: TaskOutcome): string[] {
 
 function plural(n: number, word: string, many = `${word}s`): string {
   return `${n} ${n === 1 ? word : many}`;
+}
+
+/**
+ * Debug's settings, reopened after Logix Engine refused a debug build whose
+ * design uses the debugger's UART ("choose_debug_uart"): the pins and the
+ * ports on them, and the two ways out, in short.
+ */
+export function debugUartNotice(ports: UartPort[]): string {
+  const placed = ports.map((p) => (p.pin ? `${p.role ? `${p.role} ` : ""}pin ${p.pin} (${p.port})` : p.port));
+  const list = placed.length <= 1 ? (placed[0] ?? "") : `${placed.slice(0, -1).join(", ")} and ${placed[placed.length - 1]}`;
+  const what = list ? `: ${list}` : "";
+  return `The debugger's UART pins are already used by the design${what}. Remove ${ports.length === 1 ? "this port" : "these ports"} from the design, or choose another UART below.`;
 }

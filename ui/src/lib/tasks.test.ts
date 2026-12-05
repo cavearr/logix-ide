@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Diagnostic } from "./backend";
-import { byFile, firstLocated, outcomeText, testbenchLines } from "./tasks";
+import { byFile, debugUartNotice, firstLocated, outcomeText, testbenchLines } from "./tasks";
 
 const err = (file: string | null, line: number | null, message: string): Diagnostic => ({
   severity: "error",
@@ -178,5 +178,23 @@ describe("stopped tasks", () => {
     expect(
       outcomeText("debug", { ok: false, diagnostics: [err], report: null, cancelled: false, testbenches: [], seconds: 1, action: null, devices: [], driverDevice: null, sameIds: null, checkedFiles: [] }),
     ).toBe('Debug failed: debug.toml:4: Two watch entries are named "a".');
+  });
+});
+
+describe("debugUartNotice", () => {
+  it("names the debugger's UART pins, the ports on them and the ways out", () => {
+    expect(
+      debugUartNotice([
+        { port: "uart_tx", pin: "61", role: "TX" },
+        { port: "uart_rx", pin: "62", role: "RX" },
+      ]),
+    ).toBe(
+      "The debugger's UART pins are already used by the design: TX pin 61 (uart_tx) and RX pin 62 (uart_rx). Remove these ports from the design, or choose another UART below.",
+    );
+    expect(debugUartNotice([{ port: "rx", pin: "4", role: "RX" }])).toBe(
+      "The debugger's UART pins are already used by the design: RX pin 4 (rx). Remove this port from the design, or choose another UART below.",
+    );
+    expect(debugUartNotice([{ port: "a", pin: null, role: null }])).toContain("design: a. Remove this port");
+    expect(debugUartNotice([])).toBe("The debugger's UART pins are already used by the design. Remove these ports from the design, or choose another UART below.");
   });
 });
