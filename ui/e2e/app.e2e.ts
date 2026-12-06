@@ -2370,7 +2370,7 @@ test("changes other programs make in the project folder show up, without asking"
 
 test("Debug asks for the nets first, keeps them in debug.toml, and Stop, Upload or closing its window end it", async ({ page }) => {
   type Fake = {
-    debugUpdates: { clock: string; watch: string[]; drive: string[] }[];
+    debugUpdates: { clock: string; watch: string[]; drive: string[]; testPoints: { net: string; pins: string[] }[] }[];
     documentState?: { dirty: boolean };
     debugSession: string | null;
     debugStops: number;
@@ -2403,7 +2403,7 @@ test("Debug asks for the nets first, keeps them in debug.toml, and Stop, Upload 
   // A net only the FPGA's pin may take can be neither watched nor driven.
   await expect(all.getByLabel("Watch main.rgb")).toBeDisabled();
   await expect(all.getByLabel("Drive main.rgb")).toBeDisabled();
-  await expect(all.getByTitle(/RGB0PWM \(main\.count\)/)).toHaveCount(2);
+  await expect(all.getByTitle(/RGB0PWM \(main\.count\)/)).toHaveCount(3);
   const go = picker.getByRole("button", { name: "Debug", exact: true });
   await expect(go).toBeDisabled();
   await all.getByLabel("Watch main.led").check();
@@ -2430,7 +2430,7 @@ test("Debug asks for the nets first, keeps them in debug.toml, and Stop, Upload 
   await expect(picker).toBeHidden();
   await expect(output(page)).toContainText("Opened the debug session");
   await expect(status(page)).toContainText("Debugger ready");
-  expect((await fake()).updates).toEqual([{ clock: "clk", watch: ["main.led"], drive: ["main.count"] }]);
+  expect((await fake()).updates).toEqual([{ clock: "clk", watch: ["main.led"], drive: ["main.count"], testPoints: [] }]);
   // It's an unsaved change of the project, and no tab.
   expect((await fake()).dirty).toBe(true);
   await expect(tab(page, "debug.toml")).toHaveCount(0);
@@ -2450,7 +2450,7 @@ test("Debug asks for the nets first, keeps them in debug.toml, and Stop, Upload 
   await filter.press("Enter");
   await expect(picker).toBeHidden();
   await expect(status(page)).toContainText("Debugger ready");
-  expect((await fake()).updates.at(-1)).toEqual({ clock: "clk", watch: ["main.led"], drive: ["main.count"] });
+  expect((await fake()).updates.at(-1)).toEqual({ clock: "clk", watch: ["main.led"], drive: ["main.count"], testPoints: [] });
   await page.evaluate(() => (window as unknown as { __fake: Fake }).__fake.debugEnded());
   await expect(status(page)).toContainText("the Debugger window was closed");
   // Upload ends an open session too.
@@ -2470,16 +2470,16 @@ test("Debug asks for the nets first, keeps them in debug.toml, and Stop, Upload 
   await expect(picker.getByRole("region", { name: "Debugger settings" })).toContainText("clock clk (12 MHz) · uart · 115200 baud");
   await expect(picked.getByLabel("Watch main.led")).toBeChecked();
   await expect(picked.getByLabel("Drive main.count")).toBeChecked();
-  // Unchecking a net in the Chosen section drops it from there; it stays
-  // in All nets.
+  // Unchecking a net in the Chosen section keeps its row there, unticked,
+  // until the picker closes, so a stray click loses nothing.
   await picked.getByLabel("Drive main.count").click();
-  await expect(picked.getByLabel("Drive main.count")).toHaveCount(0);
+  await expect(picked.getByLabel("Drive main.count")).not.toBeChecked();
   await expect(all.getByLabel("Drive main.count")).not.toBeChecked();
   await all.getByLabel("Watch main.count").check();
   await go.click();
   await expect(picker).toBeHidden();
   await expect(status(page)).toContainText("Debugger ready");
-  expect((await fake()).updates.at(-1)).toEqual({ clock: "clk", watch: ["main.count", "main.led"], drive: [] });
+  expect((await fake()).updates.at(-1)).toEqual({ clock: "clk", watch: ["main.count", "main.led"], drive: [], testPoints: [] });
   // The Debugger window's layout (rows dragged, formats, colors, read rate,
   // chart span) goes into debug.toml; another project's is ignored.
   type Layout = {
@@ -2519,6 +2519,119 @@ test("Debug asks for the nets first, keeps them in debug.toml, and Stop, Upload 
   });
   await expect(picker).toBeVisible();
   await expect(picked.getByLabel("Watch main.count")).toBeChecked();
+});
+
+test("The net picker's Test point column wires a net to any free FPGA pin, header and PMOD pins first, chosen in a popover with one menu per bit, none filled in, and bits may stay untapped", async ({ page }) => {
+  type Update = { testPoints: { net: string; pins: string[] }[] };
+  const last = () =>
+    page.evaluate(() => (window as unknown as { __fake: { debugUpdates: Update[] } }).__fake.debugUpdates.at(-1)?.testPoints);
+  await start(page);
+  // A pin no board resource names, as list_nets gives them: after the
+  // header pins, before the resources' pins.
+  await page.evaluate(() => {
+    const pins = (window as unknown as { __fake: { boardPins: unknown[] } }).__fake.boardPins;
+    pins.splice(28, 0, { pin: "5", on: [], function: "IOB_X" });
+  });
+  await page.getByTitle(/^Debug: build with the debugger/).click();
+  const picker = page.getByRole("dialog", { name: "Choose the Nets to Debug" });
+  const picked = picker.getByRole("region", { name: "Chosen nets" });
+  const all = picker.getByRole("region", { name: "All nets" });
+  // A net that can't be watched can't be a test point either, and says why.
+  await expect(all.getByLabel("Test point main.rgb")).toBeDisabled();
+  // Ticked, a test point has no pin yet, and its pins' popover opens.
+  await all.getByLabel("Test point main.led", { exact: true }).check();
+  const button = picked.getByLabel("Test point main.led pins");
+  await expect(button).toHaveText("Choose a pin");
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+  const menu1 = picked.getByLabel("Test point main.led bit 0 pin");
+  await expect(menu1).toHaveValue("");
+  await expect(picker).toContainText("0 watched, 0 driven, 1 test point");
+  // The menu offers every free pin: by header, then the pins no resource
+  // names, then the resources' pins.
+  await expect(menu1.locator("option", { hasText: "pin 6 " })).toHaveCount(0);
+  await expect(menu1.locator("option", { hasText: "pin 35" })).toHaveCount(0);
+  await expect(menu1.locator("option", { hasText: "pin 40" })).toHaveCount(0);
+  await expect(menu1.locator("optgroup")).toHaveCount(6);
+  await expect(menu1.locator("option", { hasText: "pmod4[7] · pin 21 · switches[4]" })).toHaveCount(1);
+  await expect(menu1.locator('optgroup[label="Other FPGA pins"] option')).toHaveText(["pin 5 · IOB_X"]);
+  await expect(menu1.locator('optgroup[label="Pins of board resources"] option', { hasText: "pin 39 · rgb_led.green" })).toHaveCount(1);
+  // A bit without a pin is a problem that keeps Debug off.
+  const go = picker.getByRole("button", { name: "Debug", exact: true });
+  await expect(picker.getByRole("alert")).toContainText("Choose a pin for main.led's test point.");
+  await expect(go).toBeDisabled();
+  await menu1.selectOption("3");
+  await expect(go).toBeEnabled();
+  await expect(button).toHaveText("3");
+  // Escape closes the popover (and not the picker); the button opens it.
+  await page.keyboard.press("Escape");
+  await expect(menu1).toHaveCount(0);
+  await expect(picker).toBeVisible();
+  await button.click();
+  await expect(menu1).toHaveValue("3");
+  await button.click();
+  await expect(menu1).toHaveCount(0);
+  await go.click();
+  await expect(picker).toBeHidden();
+  expect(await last()).toEqual([{ net: "main.led", pins: ["3"] }]);
+  // Debug again: read back from debug.toml.
+  await page.getByTitle("Stop: stop debugging").click();
+  await page.getByTitle(/^Debug: build with the debugger/).click();
+  await expect(picked.getByLabel("Test point main.led", { exact: true })).toBeChecked();
+  await expect(picked.getByLabel("Test point main.led pins")).toHaveText("3");
+  await picked.getByLabel("Test point main.led pins").click();
+  await expect(picked.getByLabel("Test point main.led bit 0 pin")).toHaveValue("3");
+  // Unticked, it leaves debug.toml.
+  await all.getByLabel("Watch main.count").check();
+  await all.getByLabel("Test point main.led", { exact: true }).uncheck();
+  await expect(picked.getByLabel("Test point main.led pins")).toHaveCount(0);
+  // A wide net's popover has a menu per bit, most significant first,
+  // titled with the bit, all empty at first (a blank choice).
+  await all.getByLabel("Test point main.count", { exact: true }).check();
+  const msb = picked.getByLabel("Test point main.count bit 23 pin");
+  await expect(msb).toHaveValue("");
+  await expect(picked.locator(".tp-pin .tp-label").first()).toHaveText("[23]");
+  await expect(picked.locator(".tp-pin")).toHaveCount(24);
+  await expect(picked.getByLabel("Test point main.count bit 0 pin").locator("option").first()).toHaveText("");
+  await expect(picker.getByRole("alert")).toContainText("Choose a pin for at least one bit of main.count's test point.");
+  await expect(go).toBeDisabled();
+  // One bit is enough: the others may stay untapped.
+  await msb.selectOption("10");
+  await expect(go).toBeEnabled();
+  await expect(picked.getByLabel("Test point main.count pins")).toHaveText("10");
+  await expect(picked.getByLabel("Test point main.count pins")).toHaveAttribute("title", /^\[23\]: pin 10\n\[22\]:\n/);
+  // A bit's ✕ clears its pin, and only a bit with a pin has one.
+  await expect(picked.getByLabel("Remove the pin of main.count[22]")).toBeHidden();
+  await picked.getByLabel("Remove the pin of main.count[23]").click();
+  await expect(msb).toHaveValue("");
+  await expect(go).toBeDisabled();
+  await msb.selectOption("10");
+  // A click outside the dialog closes only the popover, never the picker:
+  // only Cancel, ✕ or Escape does, so the choice isn't lost.
+  await page.mouse.click(4, 4);
+  await expect(picked.locator(".tp-pop")).toHaveCount(0);
+  await expect(picker).toBeVisible();
+  await expect(picked.getByLabel("Test point main.count pins")).toHaveText("10");
+  // Unticked in Chosen Nets, its row stays, and ticked again, it gets its
+  // pins back.
+  await picked.getByLabel("Test point main.count", { exact: true }).uncheck();
+  await expect(picked.getByLabel("Test point main.count", { exact: true })).not.toBeChecked();
+  await picked.getByLabel("Test point main.count", { exact: true }).check();
+  await expect(picked.getByLabel("Test point main.count bit 23 pin")).toHaveValue("10");
+  await page.mouse.click(4, 4);
+  await expect(picked.getByLabel("Test point main.count pins")).toHaveText("10");
+  // A pin another test point has is offered, named, and a problem.
+  await all.getByLabel("Test point main.led", { exact: true }).check();
+  await expect(picked.getByLabel("Test point main.count bit 23 pin")).toHaveCount(0);
+  const led = picked.getByLabel("Test point main.led bit 0 pin");
+  await expect(led.locator("option", { hasText: "pin 10 " })).toContainText("(in main.count)");
+  await led.selectOption("10");
+  await expect(picker.getByRole("alert")).toContainText("Pin 10 is in two test points");
+  await expect(go).toBeDisabled();
+  await all.getByLabel("Test point main.led", { exact: true }).uncheck();
+  await expect(go).toBeEnabled();
+  await go.click();
+  await expect(picker).toBeHidden();
+  expect(await last()).toEqual([{ net: "main.count", pins: ["10", ...Array(23).fill("")] }]);
 });
 
 test("The net picker's Debugger settings: a clock that isn't the board's needs its MHz, user-specified UART pins their pins, from a menu of the FPGA's, whose port Debug guesses, and each field shows its own problem", async ({ page }) => {
@@ -2603,7 +2716,7 @@ test("The net picker's Debugger settings: a clock that isn't the board's needs i
   await expect(txMenu.getByRole("option", { name: "6 uart.tx, pmod1[2]" })).toBeVisible();
   await picker.getByLabel("TX pin", { exact: true }).fill("4");
   await expect(txMenu.getByRole("option")).toHaveCount(10);
-  await expect(txMenu.getByRole("option").first()).toHaveText("4 uart.rx, pmod1[6], pmod4.grid[1][4]");
+  await expect(txMenu.getByRole("option").first()).toHaveText("4 uart.rx, pmod1[6]");
   await expect(txMenu.getByRole("option").nth(1)).toHaveText("40 rgb_led.red");
   await picker.getByLabel("TX pin", { exact: true }).fill("pmod3");
   await expect(txMenu.getByRole("option").first()).toHaveText(/^\d+ pmod3\[/);

@@ -278,12 +278,28 @@ settings again with a note naming the UART's pins and the design's ports on
 them: remove those ports from the design, or choose **User specified** for a
 USB serial adapter on other pins.
 
-Then the nets to **Watch**, and the nets to **Drive** (set from the Debugger window;
-only nets inside the design, not its top module's ports). What a net
+Then the nets to **Drive** (set from the Debugger window; only nets inside
+the design, not its top module's ports) and the nets to **Watch**. What a net
 can't be used for is grayed out; hold the pointer over it to see why. A
 net that only the FPGA's pin may take, such as an RGB LED driver's output,
 can be neither watched nor driven: choose the driver's input instead.
-The nets you chose are listed under **Chosen Nets**. Under **All Nets**, every
+Tick **Test point** to wire a net to free pins of the FPGA, for an
+oscilloscope or a logic analyzer. Under **Chosen Nets**, the net's pin
+button opens a list with a menu for each bit, titled with the bit's index (such as
+`[23]`), most significant bit first, all empty at first: choose a pin
+for each bit you want to see. To watch only some bits of a wide net, such
+as its most significant bit, leave the others empty: at least one bit
+needs a pin. The ✕ after a menu takes its bit's pin away. The button then
+shows the pins you chose. Each pin can be
+in only one test point: a pin another test point has is marked with that
+net's name, and choosing it is an error until you change one. The menus
+list the pins of the board's headers and PMOD connectors first, the easiest
+to reach, then the pins the board describes nothing on, then the pins of its
+LEDs, buttons and other parts. A test point is an output, fixed when Debug
+builds the design: make sure nothing else on the board drives its pin.
+The nets you chose are listed under **Chosen Nets**. A net you untick there
+stays listed until you close the picker, and a test point you untick and tick
+again gets its pins back. Under **All Nets**, every
 net is listed by the design's hierarchy: the top module's own nets first,
 then its instances, closed, each with how many nets it holds (and how many
 you chose). Click an instance to open it; an array of instances, such as

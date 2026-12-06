@@ -12,17 +12,22 @@
      as a PLL's output, and its uplink's pins, a board UART resource or
      pins the user gives (with a USB serial adapter, whose port the
      Debugger window's Port menu picks), and its baud rate), Chosen Nets and
-     All Nets. -->
+     All Nets. A Test point column (the user's request, 2026-12-05) wires a
+     net to free FPGA pins in the debug build, for an
+     oscilloscope or a logic analyzer: ticking it takes the first free pins,
+     and the net's row in Chosen Nets has a menu per bit to change them
+     (Logix Engine's list_nets `board_pins`). -->
 <script lang="ts">
   import { arrowNav } from "./arrowNav";
   import ComboField, { type Choice } from "./ComboField.svelte";
-  import type { BoardUart, DebugConfig, DebugNet, DebugSettings } from "./backend";
+  import type { BoardPin, BoardUart, DebugConfig, DebugNet, DebugSettings, TestPoint } from "./backend";
 
   let {
     nets,
     config,
     uarts,
     pins = [],
+    boardPins = [],
     notice = null,
     onChoose,
     onClose,
@@ -37,11 +42,14 @@
      *  get_fpga_pins, each with the board's resources on it); empty
      *  without them, and the fields take any text. */
     pins?: Choice[];
+    /** The board's pins (Logix Engine's list_nets `board_pins`), header and
+     *  PMOD pins first, for the test points' pin menus. */
+    boardPins?: BoardPin[];
     /** Why Debug asks again, shown in the settings, which open for it (such
      *  as a design that uses the debugger's UART). */
     notice?: string | null;
     /** The choice: the settings and nets for debug.toml. */
-    onChoose: (settings: DebugSettings, watch: string[], drive: string[]) => void;
+    onChoose: (settings: DebugSettings, watch: string[], drive: string[], testPoints: TestPoint[]) => void;
     onClose: () => void;
   } = $props();
 
@@ -157,6 +165,114 @@
   let watch = $state(new Set(config.watch));
   // svelte-ignore state_referenced_locally
   let drive = $state(new Set(config.drive));
+  /** The test points: each net's pins, most significant bit first ("" for
+   *  a bit without one yet). */
+  // svelte-ignore state_referenced_locally
+  let testPoints = $state(new Map(config.testPoints.map((t) => [t.net, t.pins])));
+
+  /** The debugger's own TX and RX pins: a test point can't take them. */
+  const uplinkPins = $derived(
+    new Set((boardUart ? [boardUart.tx, boardUart.rx] : uart === PINS ? [tx.trim(), rx.trim()] : []).filter((p) => !!p)),
+  );
+  /** The pins a test point may take (the user's rule, 2026-12-05: any
+   *  free FPGA pin): without a port of the design, and not the debugger's.
+   *  list_nets gives them header and PMOD pins first, then those no board
+   *  resource names, then the others (an LED's, a button's). */
+  const freePins = $derived(boardPins.filter((b) => !b.port && !uplinkPins.has(b.pin)));
+  /** The free pins for the menus, in list_nets' order: one group per
+   *  header, then the pins no resource names, then the resources' pins. */
+  const pinGroups = $derived.by(() => {
+    const groups = new Map<string, BoardPin[]>();
+    for (const b of freePins) {
+      const g = b.header ?? (b.on.length ? "Pins of board resources" : "Other FPGA pins");
+      groups.set(g, [...(groups.get(g) ?? []), b]);
+    }
+    return [...groups];
+  });
+  /** A pin as its menu shows it: where it is, the FPGA pin, and anything
+   *  else on it, such as "pmod1[3] · pin 2 · led" or "pin 12 · IOT_1_A". */
+  function pinLabel(b: BoardPin): string {
+    const at = b.header ? `${b.header}[${b.position ?? "?"}]` : undefined;
+    const others = b.on.filter((o) => o !== at);
+    return [
+      ...(at ? [at] : []),
+      `pin ${b.pin}`,
+      ...(others.length ? [others.join(", ")] : []),
+      ...(b.function ? [b.function] : []),
+    ].join(" · ");
+  }
+  /** Why a net can't be a test point, or "" when it can. */
+  function whyNoTestPoint(n: DebugNet): string {
+    if (!n.can_watch) return n.why_not ?? "";
+    if (boardPins.length === 0) return "Logix Engine gave no board pins: update it for test points.";
+    if (!freePins.some((b) => !takenBy(b.pin, n.path))) return "The FPGA has no free pins left.";
+    return "";
+  }
+  /** The test point (other than `net`'s) that already has `pin`, if any. */
+  function takenBy(pin: string, net: string): string | undefined {
+    for (const [other, ps] of testPoints) if (other !== net && ps.includes(pin)) return other;
+    return undefined;
+  }
+  /** Each test point's pins when it was last unticked, so ticking it again
+   *  in the same session brings them back (the user's request, 2026-12-05:
+   *  a stray click mustn't lose them). */
+  const untickedPins = new Map<string, string[]>();
+  /** Ticks or unticks a test point. Ticked, its bits have the pins it had
+   *  when it was unticked, else none (the user's rule, 2026-12-05: never
+   *  filled in for them), and its pins' popover opens. */
+  function toggleTestPoint(n: DebugNet) {
+    const next = new Map(testPoints);
+    const pins = next.get(n.path);
+    if (pins) {
+      untickedPins.set(n.path, pins);
+      next.delete(n.path);
+      if (pinsOpen === n.path) pinsOpen = null;
+    } else {
+      next.set(n.path, untickedPins.get(n.path) ?? Array(n.width).fill(""));
+      pinsOpen = n.path;
+      keep(n.path);
+    }
+    testPoints = next;
+  }
+  /** The net whose pins' popover is open, if any (Chosen Nets' pin
+   *  button opens it: one row per bit would take too much room). */
+  let pinsOpen = $state<string | null>(null);
+  /** A test point's pins, for its button: the chosen ones, most
+   *  significant bit first. */
+  function pinsSummary(n: DebugNet): string {
+    const ps = (testPoints.get(n.path) ?? []).filter((p) => p);
+    if (!ps.length) return n.width > 1 ? "Choose pins" : "Choose a pin";
+    return ps.join(" ");
+  }
+  /** Each bit's index and its pin, for the button's hover text (the net's
+   *  name is in its row). */
+  function pinsTitle(n: DebugNet): string {
+    const ps = testPoints.get(n.path) ?? [];
+    return ps
+      .map((p, bit) => `${n.width > 1 ? `[${n.width - 1 - bit}]:` : ""}${p ? ` pin ${p}` : ""}`.trim())
+      .join("\n");
+  }
+  /** Whether a test point has a pin problem, to mark its button. */
+  function pinsBad(n: DebugNet): boolean {
+    const ps = testPoints.get(n.path) ?? [];
+    return !ps.some((p) => p) || ps.some((p) => p && (uplinkPins.has(p) || !!takenBy(p, n.path)));
+  }
+  /** Closes the pins' popover on a click outside it and its button. It
+   *  listens to mousedown as well as pointerdown: after a pin is chosen in
+   *  a select's native menu, macOS's web view sends the next click's
+   *  mousedown but not its pointerdown, which took a second click. */
+  function closePinsOutside(e: Event) {
+    if (pinsOpen === null) return;
+    const t = e.target as Element | null;
+    if (!t?.closest(".tp-pop, .tp-button")) pinsOpen = null;
+  }
+  function setTestPin(net: string, bit: number, pin: string) {
+    const next = new Map(testPoints);
+    const pins = [...(next.get(net) ?? [])];
+    pins[bit] = pin;
+    next.set(net, pins);
+    testPoints = next;
+  }
 
   /** What a debug file may do with each net comes from list_nets
    *  (`can_watch`, `can_drive`, `why_not`): Logix Engine knows, and refuses
@@ -176,7 +292,9 @@
   const filtering = $derived(words.length > 0);
 
   function isChosen(n: DebugNet): boolean {
-    return (n.can_watch && watch.has(n.path)) || (n.can_drive && drive.has(n.path));
+    return (
+      (n.can_watch && (watch.has(n.path) || testPoints.has(n.path))) || (n.can_drive && drive.has(n.path))
+    );
   }
 
   function hasWords(path: string): boolean {
@@ -190,9 +308,39 @@
   // the design no longer has) isn't counted.
   const watched = $derived(offered.filter((n) => n.can_watch && watch.has(n.path)).length);
   const driven = $derived(offered.filter((n) => n.can_drive && drive.has(n.path)).length);
-  const chosen = $derived(watch.size + drive.size > 0);
-  /** The Chosen section: the current choice, flat, whatever the filter. */
-  const chosenNets = $derived(offered.filter(isChosen));
+  const tested = $derived(offered.filter((n) => n.can_watch && testPoints.has(n.path)));
+  const chosen = $derived(watch.size + drive.size + testPoints.size > 0);
+  /** What's wrong with the test points' pins, shown under Chosen Nets;
+   *  empty when they're fine. Logix Engine checks them again at build. */
+  const testPointProblem = $derived.by(() => {
+    const seen = new Map<string, string>();
+    for (const n of tested) {
+      const ps = testPoints.get(n.path) ?? [];
+      // A bit may stay off the pins (an empty menu), but not every bit.
+      if (!ps.some((p) => p))
+        return n.width > 1
+          ? `Choose a pin for at least one bit of ${n.path}'s test point.`
+          : `Choose a pin for ${n.path}'s test point.`;
+      for (const p of ps) {
+        if (!p) continue;
+        if (uplinkPins.has(p)) return `Pin ${p} is the debugger's: choose another for ${n.path}.`;
+        if (seen.has(p)) return `Pin ${p} is in two test points: ${seen.get(p)} and ${n.path}.`;
+        seen.set(p, n.path);
+      }
+    }
+    return "";
+  });
+  /** The nets chosen at some point since the picker opened: Chosen Nets
+   *  keeps listing them, unticked, until it closes, so unticking a box
+   *  doesn't make its row vanish (the user's request, 2026-12-05). */
+  // svelte-ignore state_referenced_locally
+  let kept = $state(new Set([...config.watch, ...config.drive, ...config.testPoints.map((t) => t.net)]));
+  function keep(path: string) {
+    if (!kept.has(path)) kept = new Set([...kept, path]);
+  }
+  /** The Chosen section: the current choice, and the nets unticked since
+   *  the picker opened, flat, whatever the filter. */
+  const chosenNets = $derived(offered.filter((n) => isChosen(n) || kept.has(n.path)));
   const matchCount = $derived(filtering ? offered.filter((n) => hasWords(n.path)).length : offered.length);
 
   /** The design's hierarchy, from the nets' paths (the user's request,
@@ -333,10 +481,11 @@
       },
       keep(watch, (n) => n.can_watch),
       keep(drive, (n) => n.can_drive),
+      tested.map((n) => ({ net: n.path, pins: testPoints.get(n.path) ?? [] })),
     );
   }
 
-  const ready = $derived(chosen && !settingsProblem);
+  const ready = $derived(chosen && !settingsProblem && !testPointProblem);
 
   function onKey(e: KeyboardEvent) {
     // Enter in the filter box debugs with the choice as it is, so a repeat
@@ -348,8 +497,13 @@
     }
     if (e.key === "Escape") {
       e.preventDefault();
-      // Escape clears the filter first, then closes.
-      if (filter) filter = "";
+      // Escape closes the pins' popover first, then clears the filter,
+      // then closes.
+      if (pinsOpen !== null) {
+        const net = pinsOpen;
+        pinsOpen = null;
+        document.querySelector<HTMLElement>(`button.tp-button[data-net="${CSS.escape(net)}"]`)?.focus();
+      } else if (filter) filter = "";
       else onClose();
     }
   }
@@ -362,19 +516,13 @@
   }
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window onkeydown={onKey} onpointerdown={closePinsOutside} onmousedown={closePinsOutside} />
 
-<!-- svelte-ignore a11y_click_events_have_key_events -->
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="overlay" onclick={onClose}>
-  <div
-    class="dialog"
-    role="dialog"
-    aria-modal="true"
-    aria-label="Choose the Nets to Debug"
-    tabindex="-1"
-    onclick={(e) => e.stopPropagation()}
-  >
+<!-- A click outside the dialog does nothing: only Cancel, ✕ or Escape
+     closes it, so a stray click doesn't lose the choice (the user's
+     request, 2026-12-05). -->
+<div class="overlay">
+  <div class="dialog" role="dialog" aria-modal="true" aria-label="Choose the Nets to Debug" tabindex="-1">
     <header>
       <h2>Debug which nets?</h2>
       <span class="spacer"></span>
@@ -383,7 +531,8 @@
     <div class="body">
       <p class="muted">
         Watch shows a net's value in the Debugger window; Drive lets you set
-        it from there. Debug saves your choice in the project's debug.toml
+        it from there; Test point wires it to free FPGA pins, best on a header or PMOD, for
+        an oscilloscope or a logic analyzer. Debug saves your choice in the project's debug.toml
         and shows it here each time, to keep or change.
       </p>
       {#if nets.length === 0}
@@ -502,32 +651,116 @@
         {#snippet port(n: DebugNet)}
           {#if portLabel(n)}<span class="kind">{portLabel(n)}</span>{/if}
         {/snippet}
-        {#snippet boxes(n: DebugNet)}
+        {#snippet boxes(n: DebugNet, inChosen = false)}
           <td>{n.width}</td>
-          <!-- The title is on the cell: a disabled checkbox shows none. -->
-          <td title={n.can_watch ? undefined : n.why_not}>
-            <input
-              type="checkbox"
-              aria-label={`Watch ${n.path}`}
-              disabled={!n.can_watch}
-              checked={n.can_watch && watch.has(n.path)}
-              onchange={() => (watch = toggle(watch, n.path))}
-            />
-          </td>
+          <!-- Drive, Watch, then Test point (the user's order, 2026-12-05).
+               The title is on the cell: a disabled checkbox shows none. -->
           <td title={n.can_drive ? undefined : n.why_not}>
             <input
               type="checkbox"
               aria-label={`Drive ${n.path}`}
               disabled={!n.can_drive}
               checked={n.can_drive && drive.has(n.path)}
-              onchange={() => (drive = toggle(drive, n.path))}
+              onchange={() => {
+                drive = toggle(drive, n.path);
+                keep(n.path);
+              }}
             />
           </td>
+          <td title={n.can_watch ? undefined : n.why_not}>
+            <input
+              type="checkbox"
+              aria-label={`Watch ${n.path}`}
+              disabled={!n.can_watch}
+              checked={n.can_watch && watch.has(n.path)}
+              onchange={() => {
+                watch = toggle(watch, n.path);
+                keep(n.path);
+              }}
+            />
+          </td>
+          {@const why = whyNoTestPoint(n)}
+          {@const on = n.can_watch && testPoints.has(n.path)}
+          <td class="tp-cell" title={on || !why ? undefined : why}>
+            <input
+              type="checkbox"
+              aria-label={`Test point ${n.path}`}
+              disabled={!on && !!why}
+              checked={on}
+              onchange={() => toggleTestPoint(n)}
+            />
+            {#if on && inChosen}
+              <button
+                type="button"
+                class="tp-button"
+                class:invalid={pinsBad(n)}
+                data-net={n.path}
+                aria-label={`Test point ${n.path} pins`}
+                aria-expanded={pinsOpen === n.path}
+                title={pinsTitle(n)}
+                onclick={() => (pinsOpen = pinsOpen === n.path ? null : n.path)}>{pinsSummary(n)}</button
+              >
+              {#if pinsOpen === n.path}{@render testPins(n)}{/if}
+            {/if}
+          </td>
+        {/snippet}
+        {#snippet testPins(n: DebugNet)}
+          {@const ps = testPoints.get(n.path) ?? []}
+          {@const none = !ps.some((p) => p)}
+          <!-- The pins' popover: one line per bit, most significant first,
+               titled with the bit; a bit may stay empty (no pin) while
+               another has a pin. -->
+          <div class="tp-pop" role="group" aria-label={`Test point ${n.path} pin choice`}>
+            {#each ps as p, bit (bit)}
+              {@const b = n.width - 1 - bit}
+              {@const bad = (p ? uplinkPins.has(p) || !!takenBy(p, n.path) : none)}
+              <label class="tp-pin">
+                <span class="tp-label">{n.width > 1 ? `[${b}]` : "Pin"}</span>
+                <select
+                  aria-label={`Test point ${n.path} bit ${b} pin`}
+                  class:invalid={bad}
+                  value={p}
+                  onchange={(e) => setTestPin(n.path, bit, e.currentTarget.value)}
+                >
+                  <!-- An empty choice: no pin on this bit (blank on a wide net, the
+                       user's request, 2026-12-05). -->
+                  <option value="">{n.width > 1 ? "" : "Choose a pin"}</option>
+                  {#if p && !freePins.some((b) => b.pin === p)}
+                    <option value={p}>pin {p} (not a free pin)</option>
+                  {/if}
+                  {#each pinGroups as [header, group] (header)}
+                    <optgroup label={header}>
+                      {#each group as b (b.pin)}
+                        {@const other = takenBy(b.pin, n.path)}
+                        <option value={b.pin}>{pinLabel(b)}{other ? ` (in ${other})` : ""}</option>
+                      {/each}
+                    </optgroup>
+                  {/each}
+                </select>
+                <!-- Clears the bit's pin: the menu's empty choice is a blank
+                     line, easy to miss (the user's choice, 2026-12-05). Kept
+                     in place, hidden, on a bit without one, so the menus
+                     line up. -->
+                <button
+                  type="button"
+                  class="tp-clear"
+                  class:hidden={!p}
+                  aria-label={`Remove the pin of ${n.path}[${b}]`}
+                  title="No pin on this bit"
+                  tabindex={p ? 0 : -1}
+                  onclick={(e) => {
+                    e.preventDefault();
+                    setTestPin(n.path, bit, "");
+                  }}>✕</button
+                >
+              </label>
+            {/each}
+          </div>
         {/snippet}
         <div use:arrowNav={{ items: "td input, td button.twist" }}>
           <!-- The current choice, always in sight, whatever the filter. -->
           <section aria-label="Chosen nets">
-            {@render fold("chosen", "Chosen Nets", open.chosen ? "" : plural(chosenNets.length, "net"))}
+            {@render fold("chosen", "Chosen Nets", open.chosen ? "" : plural(chosenNets.filter(isChosen).length, "net"))}
             {#if !open.chosen}
               <!-- Folded. -->
             {:else if chosenNets.length === 0}
@@ -535,17 +768,18 @@
             {:else}
               <table>
                 <thead>
-                  <tr><th>Net</th><th>Bits</th><th>Watch</th><th>Drive</th></tr>
+                  <tr><th>Net</th><th>Bits</th><th>Drive</th><th>Watch</th><th>Test point</th></tr>
                 </thead>
                 <tbody>
                   {#each chosenNets as n (n.path)}
                     <tr>
                       <td class="name">{n.path}{@render port(n)}</td>
-                      {@render boxes(n)}
+                      {@render boxes(n, true)}
                     </tr>
                   {/each}
                 </tbody>
               </table>
+              {#if testPointProblem}<p class="field-problem tp-problem" role="alert">{testPointProblem}</p>{/if}
             {/if}
           </section>
           <section aria-label="All nets">
@@ -563,7 +797,7 @@
             </div>
             <table>
               <thead>
-                <tr><th>Net</th><th>Bits</th><th>Watch</th><th>Drive</th></tr>
+                <tr><th>Net</th><th>Bits</th><th>Drive</th><th>Watch</th><th>Test point</th></tr>
               </thead>
               <tbody>
                 {#each rows as r ("net" in r ? r.net.path : r.branch.key)}
@@ -576,7 +810,7 @@
                     </tr>
                   {:else}
                     <tr class="branch">
-                      <td colspan="4" style:padding-left={`${6 + 18 * r.depth}px`}>
+                      <td colspan="5" style:padding-left={`${6 + 18 * r.depth}px`}>
                         <button
                           class="twist"
                           aria-expanded={r.open}
@@ -602,7 +836,7 @@
     </div>
     <footer>
       <span class="count" aria-live="polite">
-        {watched} watched, {driven} driven · {filtering ? `${matchCount} of ${offered.length} nets match` : plural(offered.length, "net")}
+        {watched} watched, {driven} driven{tested.length ? `, ${plural(tested.length, "test point")}` : ""} · {filtering ? `${matchCount} of ${offered.length} nets match` : plural(offered.length, "net")}
       </span>
       <span class="spacer"></span>
       <button onclick={onClose}>Cancel</button>
@@ -776,10 +1010,93 @@
     border-collapse: collapse;
     table-layout: fixed;
   }
-  /* Bits, Watch and Drive: the same widths in both tables. */
+  /* Bits, Drive, Watch and Test point: the same widths in both tables. */
   th:nth-child(n + 2),
   td:nth-child(n + 2) {
     width: 56px;
+  }
+  th:nth-child(5),
+  td:nth-child(5) {
+    width: 132px;
+  }
+  /* A test point's pin button, after its checkbox in Chosen Nets, and
+     its popover of pin menus, one per bit. */
+  td.tp-cell {
+    position: relative;
+    white-space: nowrap;
+  }
+  .tp-button {
+    max-width: calc(100% - 22px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: middle;
+    padding: 0 6px;
+    font: inherit;
+    font-size: 12px;
+    font-family: var(--mono, monospace);
+  }
+  .tp-button.invalid,
+  .tp-pop select.invalid {
+    border-color: var(--error, #c0392b);
+  }
+  .tp-pop {
+    position: absolute;
+    right: 0;
+    top: 100%;
+    z-index: 3;
+    width: 160px;
+    max-height: 320px;
+    overflow-y: auto;
+    padding: 6px 2px 6px 6px;
+    white-space: normal;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    box-shadow: 0 4px 16px rgb(0 0 0 / 20%);
+  }
+  .tp-pin {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px 0;
+  }
+  .tp-pin .tp-label {
+    flex: 0 0 26px;
+    color: var(--muted);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  /* Narrow: the start of a pin's label (its header place and pin) is
+     enough once chosen, and the open menu shows the labels whole (the
+     user's request, 2026-12-05). */
+  .tp-pin select {
+    flex: 0 1 104px;
+    width: 104px;
+    min-width: 80px;
+    font: inherit;
+    font-size: 12px;
+  }
+  /* Fills the space after the menu, its ✕ centered there (the user's
+     request, 2026-12-05). */
+  .tp-clear {
+    flex: 1 1 auto;
+    text-align: center;
+    padding: 0 1px;
+    border: none;
+    background: none;
+    color: var(--muted);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .tp-clear:hover {
+    color: var(--fg);
+  }
+  .tp-clear.hidden {
+    visibility: hidden;
+  }
+  .tp-problem {
+    display: block;
+    margin: 6px;
   }
   .name {
     overflow-wrap: anywhere;
