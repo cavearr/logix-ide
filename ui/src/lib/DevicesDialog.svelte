@@ -18,7 +18,7 @@
   import { arrowNav } from "./arrowNav";
   import { type Driver, type UnreachableDevice, type UsbDevice } from "./backend";
   import {
-    deviceDetails,
+    usbValues,
     deviceBoardGroups,
     lockedTag,
     devicesReport,
@@ -66,8 +66,8 @@
 
   /**
    * The groups the user opened or closed, as "<device id>", "<device
-   * id>:matches" or "<device id>:others": each is the opposite of its
-   * default.
+   * id>:matches", "<device id>:others" or "<device id>:usb": each is the
+   * opposite of its default.
    */
   const toggled = new SvelteSet<string>();
   function toggle(key: string) {
@@ -211,10 +211,6 @@
     <button class="toggle device-toggle" aria-expanded={open} onclick={() => toggle(d.id)}
       >{@render chevron(open)}<span class="name">{d.label}</span></button
     >
-    <!-- The serial number on its own line under the name, as the driver's,
-         outside the button so it can be selected (the user's requests,
-         2026-11-14 and 2026-11-15: a long one wrapped to the left edge). -->
-    {#each deviceDetails(d) as line (line)}<div class="muted serial">{line}</div>{/each}
     {#if d.driver}
       {@render driverLine(d.id, d.driver)}
     {/if}
@@ -222,6 +218,21 @@
       <div class="groups">
         {#if !fits}
           <p class="muted">Not a board Logix IDE knows.</p>
+        {/if}
+        <!-- Its USB values, first, a collapsible group closed by default,
+             like the board groups (the user's requests, 2026-12-05): a table in the
+             standard USB terms, the device's strings quoted, selectable. -->
+        <button class="toggle" aria-expanded={isOpen(`${d.id}:usb`, false)} onclick={() => toggle(`${d.id}:usb`)}
+          >{@render chevron(isOpen(`${d.id}:usb`, false))}USB values</button
+        >
+        {#if isOpen(`${d.id}:usb`, false)}
+          <table class="usb-values" aria-label="USB values">
+            <tbody>
+              {#each usbValues(d) as [name, lines], i (i)}
+                <tr><th scope="row">{name}</th><td>{#each lines as line, j (j)}<div>{line}</div>{/each}</td></tr>
+              {/each}
+            </tbody>
+          </table>
         {/if}
         {#each [{ key: "matches", label: "Matching boards", list: g.matches, byDefault: true }, { key: "others", label: "Other possible boards", list: g.others, byDefault: false }] as group (group.key)}
           {#if group.list.length > 0}
@@ -321,9 +332,24 @@
     text-align: left;
     cursor: pointer;
   }
-  .serial {
-    padding-left: 18px;
+  .usb-values {
+    margin: 0 0 4px 18px;
+    border-collapse: collapse;
     font-size: 13px;
+  }
+  .usb-values th,
+  .usb-values td {
+    padding: 0 0 1px;
+    text-align: left;
+    vertical-align: top;
+  }
+  .usb-values th {
+    padding-right: 14px;
+    font-weight: normal;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .usb-values td {
     overflow-wrap: anywhere;
   }
   .device-toggle .name {
