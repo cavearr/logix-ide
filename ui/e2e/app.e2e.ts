@@ -1983,7 +1983,12 @@ test("the Serial Monitor opens the board's serial port, shows what arrives and s
   const connection = page.getByRole("switch", { name: "Connection" });
   await expect(connection).toHaveText("Connected");
   await expect(connection).toHaveAttribute("aria-checked", "true");
-  // Ready to type, with no click first, once the port is open.
+  // Ready to type, with no click first, once the port is open: each key goes
+  // out as it's pressed (Line buffer off, the default).
+  await expect(page.getByRole("textbox", { name: "Keys to send" })).toBeFocused();
+  await expect(page.getByRole("textbox", { name: "Message to send" })).toBeHidden();
+  // Line buffer on: a bar to type a line in, ready to type.
+  await page.getByRole("checkbox", { name: "Line buffer" }).check();
   await expect(page.getByRole("textbox", { name: "Message to send" })).toBeFocused();
   expect((await fake()).serialOpened).toEqual([
     { port: "/dev/cu.usbmodem114202", baud: 115200, device: "usb:1-1.4.2:1d50:602b:07000001004300413100001056313032a5a5a5a500000000" },
@@ -2023,9 +2028,9 @@ test("the Serial Monitor opens the board's serial port, shows what arrives and s
   await expect(monitor.locator(".line").nth(-3)).toHaveText("CD");
   await expect(monitor.locator(".line").nth(-2)).toHaveText("CD");
   await page.getByRole("checkbox", { name: "Local echo" }).uncheck();
-  // Send each key: no message bar; typed in the output, each key goes
+  // Without Line buffer: no message bar; typed in the output, each key goes
   // out as it's pressed, with a cursor where the next character shows.
-  await page.getByRole("checkbox", { name: "Send each key" }).check();
+  await page.getByRole("checkbox", { name: "Line buffer" }).uncheck();
   await expect(input).toBeHidden();
   await monitor.click();
   await expect(monitor.locator(".caret")).toHaveCount(1);
@@ -2040,7 +2045,7 @@ test("the Serial Monitor opens the board's serial port, shows what arrives and s
   await page.getByRole("tab", { name: "Serial Monitor" }).click();
   await expect(page.getByRole("textbox", { name: "Keys to send" })).toBeFocused();
   await expect(monitor.locator(".caret")).toHaveCount(1);
-  await page.getByRole("checkbox", { name: "Send each key" }).uncheck();
+  await page.getByRole("checkbox", { name: "Line buffer" }).check();
   await expect(input).toBeVisible();
   // The engine's notes, such as a pause for Upload, show in the output.
   await page.evaluate(() =>
