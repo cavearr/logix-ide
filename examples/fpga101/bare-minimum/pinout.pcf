@@ -1,9 +1,17 @@
 # Pins of FPGA 101 - Workshop Badge used by main.v.
 
-# sys_clk: 12 MHz clock.
-set_io sys_clk 35
+# clk: 12 MHz clock.
+set_io clk 35
 
 # rgb_led: RGB LED (active low), on the FPGA's RGB LED driver pads.
 set_io rgb_led[0] 41
 set_io rgb_led[1] 39
 set_io rgb_led[2] 40
+
+# btn: 6 buttons (active high).
+set_io btn[0] 23
+set_io btn[1] 25
+set_io btn[2] 26
+set_io btn[3] 27
+set_io btn[4] 21
+set_io btn[5] 12

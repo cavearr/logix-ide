@@ -1,5 +1,5 @@
 // Testbench for the bare minimum design: checks that every output is at its
-// resting level (the LED off). Add your own checks as your design grows.
+// resting level (the LEDs off). Add your own checks as your design grows.
 
 `timescale 1ns / 1ps
 
@@ -9,26 +9,26 @@
 module main_tb;
 
   // The design's ports.
-  reg sys_clk = 1'b0;
-  wire led;
+  reg clk = 1'b0;
+  wire [5:0] led;
 
   main dut (
-    .sys_clk(sys_clk),
+    .clk(clk),
     .led(led)
   );
 
   // The board's 27 MHz clock: a period of 37.037 ns.
-  always #18.519 sys_clk = !sys_clk;
+  always #18.519 clk = !clk;
 
   initial begin
     $dumpvars(0, main_tb);
 
     // Let the design run for 32 clock cycles.
-    repeat (32) @(posedge sys_clk);
+    repeat (32) @(posedge clk);
     #1;
 
-    // The LED is off, at 1.
-    `EXPECT_EQ(led, 1'b1)
+    // The LEDs are off, at 1.
+    `EXPECT_EQ(led, 6'b111111)
 
     // Add your own checks here.
 

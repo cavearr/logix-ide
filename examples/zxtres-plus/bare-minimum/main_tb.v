@@ -1,4 +1,4 @@
-// Testbench for the ZXTRES+'s bare minimum: checks that the LED is off. Run
+// Testbench for the ZXTRES+'s bare minimum: checks that the LEDs are off. Run
 // Tests checks it; Simulate shows the signals.
 
 `timescale 1ns / 1ps
@@ -8,20 +8,20 @@
 
 module main_tb;
 
-  reg sys_clk = 1'b0;
-  wire led;
+  reg clk = 1'b0;
+  wire [1:0] led;
 
-  main dut (.sys_clk(sys_clk), .led(led));
+  main dut (.clk(clk), .led(led));
 
   // The board's 50 MHz clock.
-  always #10 sys_clk = ~sys_clk;
+  always #10 clk = ~clk;
 
   initial begin
     $dumpvars(0, main_tb);
 
-    repeat (32) @(posedge sys_clk);
+    repeat (32) @(posedge clk);
     #1;
-    `EXPECT_EQ(led, 1'b1)  // Off (lit when 0).
+    `EXPECT_EQ(led, 2'b11)  // All off (lit when 0).
 
     // Add your own checks here.
 
