@@ -26,7 +26,6 @@
     invalid = false,
     describedby = undefined,
     width = "56px",
-    floating = false,
   }: {
     value: string;
     /** The suggestions, in the order to show; empty for a plain field. */
@@ -40,19 +39,12 @@
     /** The id of the element with the field's message, for screen readers. */
     describedby?: string;
     width?: string;
-    /** Shows the menu over everything, placed by the window, for a field
-     *  inside something that scrolls or clips (a test point's popover):
-     *  a scroll closes it, since it wouldn't follow. */
-    floating?: boolean;
   } = $props();
 
   let open = $state(false);
   /** The highlighted entry in `shown`, for ↓, ↑ and Enter (-1: none). */
   let active = $state(-1);
   let list: HTMLUListElement | null = $state(null);
-  let input: HTMLInputElement | null = $state(null);
-  /** Where a floating menu goes: under the field, in the window. */
-  let place = $state({ top: 0, left: 0, width: 0 });
 
   /** The choices whose value, or a part of their label, starts with the text. */
   const shown = $derived.by(() => {
@@ -68,15 +60,11 @@
     );
   });
 
-  // A floating menu doesn't follow its field: a scroll anywhere else (any
-  // element, so in the capture phase) closes it.
+  // A menu that opens near the bottom of what scrolls around it (the net
+  // picker's body) scrolls into view whole, so none of it is cut off (the
+  // user's report, 2026-12-08).
   $effect(() => {
-    if (!floating || !open) return;
-    const close = (e: Event) => {
-      if (e.target !== list) open = false;
-    };
-    window.addEventListener("scroll", close, true);
-    return () => window.removeEventListener("scroll", close, true);
+    list?.scrollIntoView({ block: "nearest" });
   });
 
   function pick(c: Choice) {
@@ -86,10 +74,6 @@
 
   function show() {
     if (!choices.length) return;
-    if (floating && input) {
-      const r = input.getBoundingClientRect();
-      place = { top: r.bottom + 2, left: r.left, width: r.width };
-    }
     open = true;
     active = shown.findIndex((c) => c.value === value.trim());
   }
@@ -103,7 +87,10 @@
 
   function onKey(e: KeyboardEvent) {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      // The menu's keys: a list around the field (the net picker's rows)
+      // must not move the focus too.
       e.preventDefault();
+      e.stopPropagation();
       move(e.key === "ArrowDown" ? 1 : -1);
     } else if (e.key === "Enter" && open && shown[active]) {
       e.preventDefault();
@@ -120,7 +107,6 @@
 
 <span class="combo">
   <input
-    bind:this={input}
     {id}
     role="combobox"
     style:width
@@ -150,10 +136,6 @@
       role="listbox"
       aria-label="{label}s"
       bind:this={list}
-      class:floating
-      style:top={floating ? `${place.top}px` : undefined}
-      style:left={floating ? `${place.left}px` : undefined}
-      style:min-width={floating ? `${place.width}px` : undefined}
     >
       {#each shown as c, i (c.value)}
         <li
@@ -205,10 +187,6 @@
     border: 1px solid var(--border);
     border-radius: 4px;
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
-  }
-  ul.floating {
-    position: fixed;
-    z-index: 20;
   }
   li {
     display: flex;

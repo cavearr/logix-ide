@@ -2644,6 +2644,43 @@ test("The net picker's Test point column wires a net to any free FPGA pin, heade
     .evaluateAll((els) => els.map((e) => e.querySelector(".name")?.textContent ?? ""));
   expect(order.indexOf("21")).toBeLessThan(order.indexOf("5"));
   expect(order.indexOf("5")).toBeLessThan(order.indexOf("39"));
+  // The same menu as the TX and RX pins': placed in the picker, not over the
+  // window, so it scrolls with its field and no scroll closes it.
+  await expect(list1).toHaveCSS("position", "absolute");
+  // A scroll moves the menu with its field, as the TX and RX pins' menus.
+  // A shorter window makes the picker's body scroll.
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: size.width, height: 420 });
+  // A menu opening at the bottom of the picker's body scrolls into view
+  // whole, not cut off.
+  await menu1.press("Escape");
+  await expect(list1).toHaveCount(0);
+  await menu1.evaluate((e) => e.scrollIntoView({ block: "end" }));
+  await menu1.click();
+  await expect(list1).toBeVisible();
+  await expect
+    .poll(async () => {
+      const box = (await list1.boundingBox())!;
+      const body = (await picker.locator(".body").boundingBox())!;
+      return box.y + box.height <= body.y + body.height + 1;
+    })
+    .toBe(true);
+  const fieldY = (await menu1.boundingBox())!.y;
+  await menu1.hover();
+  await page.mouse.wheel(0, -40);
+  await expect.poll(async () => (await menu1.boundingBox())!.y).toBeGreaterThan(fieldY);
+  await expect(list1).toBeVisible();
+  await expect
+    .poll(async () => {
+      const f = (await menu1.boundingBox())!;
+      return Math.round((await list1.boundingBox())!.y - (f.y + f.height));
+    })
+    .toBe(2);
+  // A sideways scroll (a trackpad's) leaves it open too.
+  await page.mouse.wheel(40, 0);
+  await page.mouse.wheel(-40, 0);
+  await expect(list1).toBeVisible();
+  await page.setViewportSize(size);
   // A bit without a pin is a problem that keeps Debug off.
   const go = picker.getByRole("button", { name: "Debug", exact: true });
   await expect(picker.getByRole("alert")).toContainText("Choose a pin for main.led's test point.");
@@ -2681,6 +2718,19 @@ test("The net picker's Test point column wires a net to any free FPGA pin, heade
   const msb = picked.getByLabel("Test point main.count bit 23 pin", { exact: true });
   await expect(msb).toHaveValue("");
   await expect(picked.locator(".tp-pin .tp-label").first()).toHaveText("[23]");
+  // Only the field opens its menu: a click on the bit's label does nothing.
+  await picked.locator(".tp-pin .tp-label").first().click();
+  await expect(msb).not.toBeFocused();
+  // ↓ and ↑ move in the field's menu, as in the TX and RX pins', and the
+  // focus stays in the field (the picker's rows don't take the keys).
+  await msb.click();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowUp");
+  await expect(msb).toBeFocused();
+  await expect(picked.getByRole("listbox").getByRole("option", { selected: true })).toHaveCount(1);
+  await msb.press("Escape");
+  await expect(msb).toBeFocused();
   await expect(picked.locator(".tp-pin")).toHaveCount(24);
   await expect(picker.getByRole("alert")).toContainText("Choose a pin for at least one bit of main.count's test point.");
   await expect(go).toBeDisabled();
@@ -2698,6 +2748,18 @@ test("The net picker's Test point column wires a net to any free FPGA pin, heade
   await expect(msb).toHaveValue("");
   await expect(go).toBeDisabled();
   await msb.fill("10");
+  // The same pin on two bits marks both bits and the test point's button.
+  const bit22 = picked.getByLabel("Test point main.count bit 22 pin", { exact: true });
+  await bit22.fill("10");
+  await bit22.press("Tab");
+  await expect(picker.getByRole("alert")).toContainText("Pin 10 is on two bits of main.count's test point.");
+  await expect(bit22).toHaveAttribute("aria-invalid", "true");
+  await expect(msb).toHaveAttribute("aria-invalid", "true");
+  await expect(picked.getByLabel("Test point main.count pins")).toHaveClass(/invalid/);
+  await expect(go).toBeDisabled();
+  await picked.getByLabel("Remove the pin of main.count[22]").click();
+  await expect(picked.getByLabel("Test point main.count pins")).not.toHaveClass(/invalid/);
+  await expect(go).toBeEnabled();
   // A click outside the dialog closes only the popover, never the picker:
   // only Cancel, ✕ or Escape does, so the choice isn't lost.
   await page.mouse.click(4, 4);
